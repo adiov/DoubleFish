@@ -1,0 +1,73 @@
+[package]
+name = "doublefish-core"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+
+# One cargo feature per C# folder of src/DoubleFish.Core. A feature switches its module on in
+# src/lib.rs and names the other modules that module calls into (the folders depend on each other
+# in cycles, which cargo features allow).
+#
+# Adding a module (say `color`):
+#   1. create src/color/mod.rs (lib.rs already declares `pub mod color` behind the feature);
+#   2. list the modules it uses on its feature line below;
+#   3. build it with `cargo test -p doublefish-core --features color`;
+#   4. when it compiles and its tests pass, add it to `default`.
+# Only the `support` module (the .NET base-class shims) is always compiled.
+[features]
+default = [
+    "api",
+    "calibration",
+    "color",
+    "corrections",
+    "ffmpeg",
+    "imaging",
+    "lenses",
+    "metadata",
+    "projection",
+    "remap",
+    "sink",
+    "timing",
+]
+
+# Ported.
+api = ["calibration", "projection", "timing"]
+imaging = ["dep:miniz_oxide"]
+metadata = ["api", "timing"]
+projection = ["api"]
+timing = ["api"]
+
+# Not ported yet: no source file, not in `default`. Fill in the dependencies when porting.
+calibration = ["api", "lenses", "metadata", "projection", "dep:doublefish-crx"]
+color = ["api", "calibration", "dep:sha2"]
+corrections = ["api", "calibration", "color", "ffmpeg", "lenses", "metadata", "projection", "remap", "timing", "dep:doublefish-crx", "dep:doublefish-stabilizer"]
+ffmpeg = ["api", "calibration", "color", "imaging", "lenses", "metadata", "projection", "remap", "sink", "timing", "dep:doublefish-crx", "dep:serde_json"]
+lenses = ["api"]
+remap = ["api", "calibration", "lenses", "projection"]
+sink = []
+
+# The device kernels (crate doublefish-gpu, wgpu) behind the processor roads; see src/gpu.rs. Not in
+# `default` yet: on the porting machine wgpu builds only with the second toolchain (PORTING.md):
+#   cargo +stable-x86_64-pc-windows-gnullvm test -p doublefish-core --features gpu
+gpu = ["dep:doublefish-gpu", "color", "ffmpeg", "remap"]
+
+[dependencies]
+# The CRM decoder (LGPL-2.1-only, separate crate) and the stabilizer, for the modules that call them.
+doublefish-crx = { path = "../doublefish-crx", optional = true }
+doublefish-stabilizer = { path = "../doublefish-stabilizer", optional = true }
+# The device kernels, for the feature `gpu`.
+doublefish-gpu = { path = "../doublefish-gpu", optional = true }
+# Parallel.For in the C#.
+rayon = "1"
+# Pure Rust zlib/deflate, for the PNG writer in `imaging` (System.IO.Compression.ZLibStream in the C#).
+miniz_oxide = { version = "0.8", optional = true, default-features = false, features = ["with-alloc"] }
+# Pure Rust SHA-256, for `color` (table verification and cache file names; System.Security.Cryptography.SHA256 in the C#).
+sha2 = { version = "0.10", optional = true, default-features = false }
+# Pure Rust JSON reader, for `ffmpeg` (ffprobe's output; System.Text.Json in the C#).
+serde_json = { version = "1", optional = true, default-features = false, features = ["std"] }
+
+[dev-dependencies]
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

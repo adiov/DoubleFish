@@ -1,0 +1,20 @@
+[package]
+name = "doublefish-crx"
+version.workspace = true
+edition.workspace = true
+license = "LGPL-2.1-only"
+description = "Decoder for the frames of a Cinema RAW Light .CRM file (CRX wavelet codec)."
+readme = "README.md"
+
+[dependencies]
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "crx-tool"
+path = "src/bin/crx-tool/main.rs"
+
+[lints]
+workspace = true

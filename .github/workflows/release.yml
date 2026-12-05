@@ -1,0 +1,114 @@
+name: Release packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-gnullvm
+            platform: windows-x64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RUST_TOOLCHAIN: 1.100.1-${{ matrix.target }}
+      RUST_TARGET: ${{ matrix.target }}
+      CARGO_TARGET_DIR: target
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install build and test tools
+        run: |
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal
+          if ($IsWindows) {
+            rustup component add rust-mingw --toolchain $env:RUST_TOOLCHAIN
+            if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue) -or !(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+              choco install ffmpeg --yes --no-progress
+            }
+          } else {
+            if ($env:RUNNER_ARCH -ne 'ARM64') { throw 'An Apple silicon runner is required.' }
+            if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue) -or !(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+              brew install ffmpeg
+            }
+            if ((ffmpeg -version | Select-Object -First 1) -match '^ffmpeg version (?:n)?9\.0(?:[.\s-]|$)') {
+              brew upgrade ffmpeg
+            }
+          }
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Build and test
+        run: |
+          ./tools/release/Build-DoubleFish.ps1 -Toolchain $env:RUST_TOOLCHAIN -Target $env:RUST_TARGET
+          cargo "+$env:RUST_TOOLCHAIN" test --locked --release --target $env:RUST_TARGET -p doublefish-cli -p doublefish-app
+
+      - name: Package and smoke test
+        run: ./tools/release/Package-DoubleFish.ps1 -Toolchain $env:RUST_TOOLCHAIN -Target $env:RUST_TARGET
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DoubleFish-${{ matrix.platform }}
+          path: |
+            dist/DoubleFish-${{ matrix.platform }}.zip
+            dist/DoubleFish-${{ matrix.platform }}.zip.sha256
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: DoubleFish-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify archives and create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archives = @('DoubleFish-windows-x64.zip', 'DoubleFish-macos-arm64.zip')
+          foreach ($archive in $archives) {
+            $hash = (Get-FileHash -LiteralPath "dist/$archive").Hash.ToLowerInvariant()
+            if ((Get-Content -Raw -LiteralPath "dist/$archive.sha256").Trim() -cne "$hash  $archive") {
+              throw "Checksum mismatch for $archive"
+            }
+          }
+          ./tools/release/Package-DoubleFishSource.ps1
+          $archives += 'DoubleFish-source.zip'
+          $checksums = foreach ($archive in $archives) {
+            $hash = (Get-FileHash -LiteralPath "dist/$archive").Hash.ToLowerInvariant()
+            "$hash  $archive"
+          }
+          Set-Content -LiteralPath dist/SHA256SUMS -Value $checksums -Encoding utf8NoBOM
+          $uploads = @($archives | ForEach-Object { "dist/$_" }) + 'dist/SHA256SUMS'
+          gh release create $env:GITHUB_REF_NAME --verify-tag --draft --title "DoubleFish $env:GITHUB_REF_NAME" --notes 'Windows build is unsigned. The Apple silicon build is ad-hoc signed and unnotarized. Install FFmpeg separately and verify the download against SHA256SUMS.' @uploads

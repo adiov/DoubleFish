@@ -1,0 +1,16 @@
+[package]
+name = "doublefish-gpu"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+
+[dependencies]
+bytemuck = "1.25.2"
+pollster = "1.0.3"
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "dx12", "vulkan", "metal", "parking_lot"] }
+
+[target.'cfg(windows)'.dependencies]
+ash = { version = "0.38", default-features = false }
+
+[lints]
+workspace = true

@@ -1,0 +1,38 @@
+[package]
+name = "doublefish-app"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+
+[[bin]]
+name = "doublefish-app"
+path = "src/main.rs"
+
+[dependencies]
+doublefish-cli = { path = "../doublefish-cli" }
+same-file = "1"
+doublefish-core = { path = "../doublefish-core", features = ["gpu"] }
+# The CRM container reader, for the frame count a portable stabilization bundle must cover
+# (`CrmFile.Open(...).FrameCount`; the C# app references DoubleFish.Crx the same way). LGPL-2.1-only.
+doublefish-crx = { path = "../doublefish-crx" }
+# The window, the event loop and the widgets. The wgpu renderer, so that the app and the engine's
+# GPU crate (`doublefish-gpu`, wgpu 30) share one wgpu. Copy MCP configuration and
+# Copy address use the clipboard feature to make their text available to other apps.
+eframe = { version = "0.37", default-features = false, features = ["wgpu_no_default_features", "default_fonts", "clipboard"] }
+# Same wgpu and the same backends as `doublefish-gpu` (no OpenGL: the bundled MinGW has no
+# opengl32 import library, and neither target needs it).
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "dx12", "vulkan", "metal", "parking_lot"] }
+# Native file and folder pickers and message boxes.
+rfd = { version = "0.18", default-features = false }
+# Decoder for the PNG pictures the engine's paused preview returns (pure Rust).
+png = "0.18"
+# Preferences and saved clip edits (System.Text.Json in the C#).
+serde_json = { version = "1", default-features = false, features = ["std", "float_roundtrip"] }
+# Pure Rust SHA-256: the file names of saved clip edits and the content check of portable clip
+# edits (System.Security.Cryptography.SHA256 in the C#). The same crate `doublefish-core` uses.
+sha2 = { version = "0.10", default-features = false }
+# Sound output for the playing preview (WASAPI on Windows, Core Audio on macOS through objc2; no C code).
+cpal = { version = "0.17", default-features = false }
+
+[lints]
+workspace = true

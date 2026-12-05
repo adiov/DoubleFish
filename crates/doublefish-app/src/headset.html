@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Headset preview · DoubleFish</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #111923;
+      color: #e7edf1;
+      font: 1.125rem/1.5 "Segoe UI", Roboto, sans-serif;
+    }
+    main { max-width: 62rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+    h1 { margin: 0 0 1rem; font-size: clamp(1.6rem, 4vw, 2.4rem); line-height: 1.15; }
+    h1 span { color: #76dfc3; }
+    video { display: block; width: 100%; aspect-ratio: 2 / 1; background: black; border-radius: .6rem; }
+    video:fullscreen { border-radius: 0; }
+    .connection { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin: 1rem 0; }
+    p { margin: 0; }
+    a { color: #76dfc3; }
+    button {
+      min-height: 2.75rem;
+      padding: .5rem 1rem;
+      background: #76dfc3;
+      color: #112923;
+      border: 0;
+      border-radius: .4rem;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    :focus-visible { outline: 3px solid #e7edf1; outline-offset: 3px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: .6rem 1.25rem; margin: 0; padding-top: 1rem; border-top: 1px solid #3d5164; }
+    dt { font-weight: 600; }
+    dd { margin: 0; color: #a9b8c6; }
+    @media (max-width: 34rem) {
+      dl { grid-template-columns: 1fr; gap: .2rem; }
+      dd + dt { margin-top: .55rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1><span>DoubleFish</span> headset preview</h1>
+    <!-- Samsung Internet can use this type hint. Other players use the MP4 response type. -->
+    <video id="video" controls preload="none" src="live.mp4" type="video/mp4; dimension=180-lr"
+           aria-label="Live stereoscopic preview from DoubleFish">
+      Your browser needs MP4 video playback to show the preview.
+    </video>
+    <div class="connection">
+      <p id="status" role="status">Press play here, then use the DoubleFish timeline on your computer.</p>
+      <button id="retry" type="button" hidden>Reconnect</button>
+      <a id="direct" href="live.mp4">Open video directly</a>
+    </div>
+    <dl>
+      <dt>Quest Browser</dt>
+      <dd>Press Play and use the video’s fullscreen button. Point just below the window’s bottom center to reveal the Quest control bar. Open <strong>⋯ → Projection Mode → 180° 3D SBS</strong> if available. If you only see window controls, try Focus View first, then use the video’s fullscreen button again.</dd>
+      <dt>Galaxy XR</dt>
+      <dd>Try full screen in Samsung Internet. If the player offers a viewing mode, choose 180° 3D with side-by-side eyes.</dd>
+    </dl>
+  </main>
+  <script>
+    const video = document.getElementById("video");
+    const status = document.getElementById("status");
+    const retry = document.getElementById("retry");
+    const viewer = Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(16).padStart(8, "0")).join("");
+    const mediaUrl = "live.mp4?viewer=" + viewer;
+    video.src = mediaUrl;
+    document.getElementById("direct").href = mediaUrl;
+
+    let following = false;
+    let checking = false;
+    let interrupted = false;
+    let pausedByViewer = false;
+    let revision;
+    let waitingSince = 0;
+    let nextAttempt = 0;
+    let backoff = 1000;
+
+    function show(message, manual = false) {
+      if (status.textContent !== message) status.textContent = message;
+      retry.hidden = !manual;
+    }
+
+    function reconnect() {
+      following = true;
+      interrupted = false;
+      pausedByViewer = false;
+      waitingSince = Date.now();
+      nextAttempt = waitingSince + backoff;
+      backoff = Math.min(backoff * 2, 8000);
+      show("Connecting to DoubleFish…");
+      video.load();
+      video.play().catch(error => {
+        if (error.name === "AbortError") return;
+        interrupted = true;
+        if (error.name === "NotAllowedError") {
+          following = false;
+          show("Select Reconnect to resume playback.", true);
+        }
+      });
+    }
+
+    // Keep using the native video element, including in the headset's immersive player.
+    // A clip or settings change starts a fresh MP4 stream with its own initialization.
+    async function checkConnection() {
+      if (!following || checking) return;
+      checking = true;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      try {
+        const response = await fetch("status?viewer=" + viewer, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("Status unavailable");
+        const state = await response.json();
+        if (!following) return;
+        const changed = revision !== undefined && revision !== state.generation;
+        revision = state.generation;
+        if (changed) {
+          interrupted = true;
+          nextAttempt = 0;
+          backoff = 1000;
+        }
+        if (state.busy || state.failed) {
+          following = false;
+          show(state.busy ? "Another viewer is connected. Close it, then reconnect here."
+                          : "Check the headset preview error in DoubleFish, then reconnect.", true);
+        } else if (!state.ready) {
+          if (changed) video.load();
+          interrupted = true;
+          show("Waiting for a clip in DoubleFish…");
+        } else if ((interrupted || (waitingSince && Date.now() - waitingSince > 10000)) && Date.now() >= nextAttempt) {
+          reconnect();
+        }
+      } catch {
+        if (following && (interrupted || waitingSince)) {
+          show("Waiting for DoubleFish to reconnect…", true);
+        }
+      } finally {
+        clearTimeout(timeout);
+        checking = false;
+      }
+    }
+
+    video.addEventListener("play", () => {
+      following = true;
+      if (pausedByViewer) reconnect();
+    });
+    video.addEventListener("playing", () => {
+      interrupted = false;
+      waitingSince = 0;
+      backoff = 1000;
+      show("Use the DoubleFish timeline to play, pause, or seek.");
+    });
+    for (const event of ["stalled", "waiting"]) {
+      video.addEventListener(event, () => { if (!waitingSince) waitingSince = Date.now(); });
+    }
+    for (const event of ["error", "ended"]) {
+      video.addEventListener(event, () => {
+        interrupted = true;
+        if (following) checkConnection();
+        else if (video.hasAttribute("src")) show("Select Reconnect to return to the live preview.", true);
+      });
+    }
+    video.addEventListener("pause", () => {
+      if (video.paused && !interrupted && !video.ended && !video.error && video.readyState >= video.HAVE_CURRENT_DATA) {
+        following = false;
+        pausedByViewer = true;
+        waitingSince = 0;
+        show("Paused in this headset. Press play to return to the live preview.");
+      }
+    });
+    retry.addEventListener("click", () => {
+      video.focus();
+      backoff = 1000;
+      reconnect();
+    });
+    setInterval(checkConnection, 1200);
+    // Release the single stream promptly, including when opening it in the native player.
+    window.addEventListener("pagehide", () => {
+      following = false;
+      video.removeAttribute("src");
+      video.load();
+    });
+    window.addEventListener("pageshow", () => { if (!video.hasAttribute("src")) video.src = mediaUrl; });
+  </script>
+</body>
+</html>

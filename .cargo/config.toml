@@ -1,0 +1,7 @@
+include = [{ path = "../target/build-paths.toml", optional = true }]
+
+# Windows without Visual Studio or a MinGW install: the gnullvm toolchain links with the lld and CRT that
+# rustup ships (components rust-mingw). Has no effect on other targets.
+[target.x86_64-pc-windows-gnullvm]
+linker = "rust-lld"
+rustflags = ["-Clinker-flavor=ld.lld", "-Clink-self-contained=yes"]

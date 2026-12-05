@@ -1,0 +1,6 @@
+* text=auto eol=lf
+/crates/doublefish-core/assets/ArtCNN_C4F16.glsl -text
+/crates/doublefish-core/assets/LICENSE.ArtCNN.txt -text
+/crates/doublefish-core/assets/colour-model.bin binary
+/crates/doublefish-core/src/ffmpeg/nvdec_preview_rgb24.ptx text eol=lf linguist-generated=true whitespace=-blank-at-eof
+/crates/doublefish-crx/LICENSE.LGPL-2.1.txt whitespace=-blank-at-eol

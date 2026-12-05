@@ -1,0 +1,26 @@
+[package]
+name = "doublefish-cli"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+
+[lib]
+name = "doublefish_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "doublefish"
+path = "src/main.rs"
+
+[features]
+default = ["full"]
+# Everything that calls core items the C# CLI saw through `InternalsVisibleTo`; they are public in the
+# core crate now. Without the feature those places answer "not available in this build" (`src/core_access.rs`).
+full = []
+
+[dependencies]
+doublefish-core = { path = "../doublefish-core", features = ["ffmpeg", "gpu"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true
