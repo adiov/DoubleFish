@@ -34,13 +34,6 @@ Connect an AI agent to DoubleFish as a local stdio server. For the desktop edito
 
 On Windows, use the `.exe` executables. On macOS, the desktop executable is `DoubleFish.app/Contents/MacOS/doublefish-app`. Give the client absolute media paths.
 
-### Working in the editor through MCP
-
-1. Open a file with `desktop_open_clip`, or browse a folder with `desktop_open_folder` and `desktop_list_clips`. Use a path from the list to select the clip. Call `desktop_state` with `{"wait_for":"editor_ready"}` before editing. The same tool can wait for `preview_ready` after a change. Check the returned flag after the wait.
-2. Read `desktop_state` for the clip's available lens calibrations, correction and colour controls, RAW development options, and export settings. For example, an agent can select a lens calibration, detect lens circles on supported media, set manual or automatic horizon correction, analyze stereo alignment, or set stabilization strength. Check the returned correction state for analysis progress and results.
-3. Use `desktop_seek` or `desktop_playback` to find a frame. Switch between original and projected views with `desktop_set_preview_view`, then request `desktop_preview` when `preview_ready` is true. Set the export range with `desktop_set_trim`. For example, `{"start_seconds":2,"end_seconds":5}` selects three seconds. Pass `null` for both points to clear the range.
-4. Choose settings from `export_settings.choices` with `desktop_set_export_settings`, then call `desktop_queue_export` with an absolute output path. Read `desktop_state.export_jobs` for each job's ID, progress and result. Pass its ID as `job_id` to `desktop_cancel_export` to cancel a waiting or running job. Keep the connection open while it runs.
-
 ## Inspecting a VR clip
 
 - In **Correction → Stereo alignment**, choose **Inspect matched details…** to see the analyzed frame. Select a detail in either eye and switch between **Before alignment** and **After alignment**. The linked magnifiers show the vertical offset for that detail.
