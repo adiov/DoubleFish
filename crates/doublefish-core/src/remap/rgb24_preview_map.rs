@@ -48,11 +48,23 @@ pub fn get_or_build(
     theater: Option<&TheaterGeometry>,
     cancellation_token: &CancellationToken,
 ) -> Result<Arc<Vec<Rgb24PreviewSample>>> {
+    get_or_build_in(&LAST_STATIC_MAP, requests, theater, cancellation_token)
+}
+
+fn get_or_build_in(
+    cache: &Mutex<Option<CachedMap>>,
+    requests: &[RemapEyeRequest],
+    theater: Option<&TheaterGeometry>,
+    cancellation_token: &CancellationToken,
+) -> Result<Arc<Vec<Rgb24PreviewSample>>> {
+    if cancellation_token.is_cancellation_requested() {
+        return Err(Error::OperationCanceled);
+    }
     let left = requests.first().ok_or_else(|| Error::argument("At least one request is needed.", "requests"))?;
     let right = if requests.len() == 2 { Some(&requests[1]) } else { None };
     let theater_key = theater.map(|theater| (theater.height(), theater.circular()));
     {
-        let cached = LAST_STATIC_MAP.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cached = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cached) = cached.as_ref() {
             if cached.left == *left && cached.right.as_ref() == right && cached.theater == theater_key {
                 return Ok(Arc::clone(&cached.samples));
@@ -62,7 +74,7 @@ pub fn get_or_build(
 
     let samples = Arc::new(build(requests, theater, cancellation_token, false, None, 0, None)?);
     if samples.len() <= MAX_CACHED_SAMPLES {
-        *LAST_STATIC_MAP.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CachedMap {
+        *cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CachedMap {
             left: left.clone(),
             right: right.cloned(),
             theater: theater_key,
@@ -146,4 +158,34 @@ pub fn build(
         Ok(())
     })?;
     Ok(result)
+}
+
+#[test]
+fn quarter_preview_reuses_only_matching_geometry_and_honours_cancellation() {
+    use crate::api::{LensMaskMode, MediaInfo, ProjectionMode};
+    use crate::remap::tests::remap_test_support::{calibrated_settings, design_52mm};
+    use crate::CancellationTokenSource;
+
+    // Keep this test independent of other previews replacing the process-wide entry.
+    let cache = Mutex::new(None);
+    let token = CancellationToken::none();
+    let source = MediaInfo { width: 8192, height: 4320, ..MediaInfo::default() };
+    let mut settings = calibrated_settings(&source, &design_52mm(), ProjectionMode::Precise);
+    settings.lens_mask = LensMaskMode::Feathered;
+    let map = |settings: &ConversionSettings, token: &CancellationToken| {
+        let requests = precise_remap_requests::create(settings, 64, 2048, 1080, None, None, true)?;
+        get_or_build_in(&cache, &requests, None, token)
+    };
+
+    let first = map(&settings, &token).unwrap();
+    assert_eq!(*first, build_for_settings(&settings, 64, 2048, 1080, &token).unwrap());
+    assert!(Arc::ptr_eq(&first, &map(&settings.clone(), &token).unwrap()));
+    let cancelled = CancellationTokenSource::new();
+    cancelled.cancel();
+    assert!(matches!(map(&settings, &cancelled.token()), Err(Error::OperationCanceled)));
+
+    settings.lens_mask = LensMaskMode::Off;
+    let changed = map(&settings, &token).unwrap();
+    assert!(!Arc::ptr_eq(&first, &changed));
+    assert_eq!(*changed, build_for_settings(&settings, 64, 2048, 1080, &token).unwrap());
 }

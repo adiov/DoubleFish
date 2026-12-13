@@ -79,7 +79,7 @@ pub struct CinemaRawPlayback {
     native_device_frames: i64,
     #[cfg(feature = "gpu")]
     device_tail_seconds: f64,
-    rgb24_preview_map: Option<Vec<Rgb24PreviewSample>>,
+    rgb24_preview_map: Option<Arc<Vec<Rgb24PreviewSample>>>,
     resampler: Option<FrameResampler>,
     last_stabilization: Option<Rotation>,
     last_mask_stabilization: Option<Rotation>,
@@ -674,16 +674,7 @@ impl CinemaRawPlayback {
                 if self.use_native_paused_projection {
                     self.render_native_paused_projection(reference_source_rgb, destination, cancellation_token)?;
                 } else {
-                    if self.rgb24_preview_map.is_none() {
-                        self.rgb24_preview_map = Some(rgb24_preview_map::build_for_settings(
-                            &self.settings,
-                            self.height,
-                            self.decode_width,
-                            self.decode_height,
-                            cancellation_token,
-                        )?);
-                    }
-
+                    self.prepare_quarter_map(cancellation_token)?;
                     rgb24_preview_sampler::resample(
                         reference_source_rgb,
                         self.decode_width,
@@ -717,6 +708,18 @@ impl CinemaRawPlayback {
         outcome
     }
 
+    /// Paused renders open a session per frame. Share the static geometry across sessions and
+    /// keep a reference during playback so subsequent frames need no cache lookup.
+    fn prepare_quarter_map(&mut self, token: &CancellationToken) -> Result<()> {
+        if self.rgb24_preview_map.is_none() {
+            let requests = precise_remap_requests::create(
+                &self.settings, self.output_eye_size, self.decode_width, self.decode_height, None, None, true,
+            )?;
+            self.rgb24_preview_map = Some(rgb24_preview_map::get_or_build(&requests, None, token)?);
+        }
+        Ok(())
+    }
+
     /// Fisheye truncates before sampling, while the sensor view averages full 16-bit values.
     #[cfg(feature = "gpu")]
     fn render_native_on_device(
@@ -728,11 +731,7 @@ impl CinemaRawPlayback {
         if self.native_projector.is_none() {
             let Some(context) = crate::gpu::context() else { self.try_resident_projection = false; return Ok(false) };
             let map = if self.fixed_quarter_projection {
-                if self.rgb24_preview_map.is_none() {
-                    self.rgb24_preview_map = Some(rgb24_preview_map::build_for_settings(
-                        &self.settings, self.height, source.0, source.1, token,
-                    )?);
-                }
+                self.prepare_quarter_map(token)?;
                 let samples = self.rgb24_preview_map.as_deref().expect("the quarter preview map was prepared");
                 doublefish_gpu::PreviewMap::Raster(Rgb24PreviewSample::gpu_coordinates(samples))
             } else if let Some(viewer) = &self.native_fisheye_viewer {
