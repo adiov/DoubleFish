@@ -577,6 +577,7 @@ fn preview_builds_its_two_maps_once_and_reuses_them_for_the_same_geometry() {
             &CancellationToken::none(),
             Some(&cache),
             None,
+            None,
         )
         .unwrap()
     };

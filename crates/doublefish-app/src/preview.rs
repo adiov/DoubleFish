@@ -230,17 +230,21 @@ pub fn build_request(
 }
 
 /// Renders the frame (the engine half of `RenderPreviewAsync`). Blocking; for a worker thread.
-pub fn render(request: &PreviewRequest, cancellation: &CancellationToken) -> Result<Picture, AppError> {
+pub fn render(
+    request: &PreviewRequest,
+    cancellation: &CancellationToken,
+    cache: Option<&preview_renderer::PreviewFrameCache>,
+) -> Result<Picture, AppError> {
     use preview_renderer::{PreviewFrame, RawPreviewView};
     let frame = match request {
         PreviewRequest::Projected { media, settings, time, width } => {
-            preview_renderer::render_preview(media, settings, *time, *width, None, cancellation)?
+            preview_renderer::render_preview_with_cache(media, settings, *time, *width, None, cancellation, cache)?
         }
         PreviewRequest::Source { media, time, width, lens, color, native_fisheye } => {
             preview_renderer::render_source_preview(media, *time, *width, lens.as_deref(), cancellation, Some(color), *native_fisheye)?
         }
         PreviewRequest::Theater { media, settings, time, width, layout, crop } => {
-            preview_renderer::render_preview(media, settings, *time, *width, Some((*layout, *crop)), cancellation)?
+            preview_renderer::render_preview_with_cache(media, settings, *time, *width, Some((*layout, *crop)), cancellation, cache)?
         }
         PreviewRequest::StillTheater { media, settings, width, layout, mono_crop } => {
             still_image_exporter::render_theater_preview_rgb(media, settings, *width, *layout, *mono_crop, cancellation)?.into()
@@ -299,7 +303,7 @@ pub fn render_png(request: &PreviewRequest, cancellation: &CancellationToken) ->
             preview_renderer::render_source_frame_with_lens(media, *time, *width, lens.as_deref(), cancellation, Some(color), *native_fisheye)?,
         ),
         other => {
-            let picture = render(other, cancellation)?;
+            let picture = render(other, cancellation, None)?;
             encode_png(&picture).map_err(AppError::message)
         }
     }

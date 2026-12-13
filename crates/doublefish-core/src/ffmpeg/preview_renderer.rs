@@ -35,6 +35,7 @@ use super::media_probe;
 use super::precise_decode_command::throw_if_null_or_white_space;
 use super::precise_frame_window::PreciseFrameWindow;
 use super::precise_preview;
+pub use super::preview_frame_cache::PreviewFrameCache;
 use super::preview_command_builder;
 use super::r5c_mp4_source_preview::R5CMp4SourcePreview;
 use super::theater_preview::TheaterPreview;
@@ -233,7 +234,7 @@ pub fn render_frame_of_path(
     throw_if_cancellation_requested(cancellation_token)?;
     let tools = ffmpeg_installation::locate()?;
     let source = media_probe::probe_with_tools(&tools, path, cancellation_token)?;
-    render_frame_with_tools(&tools, &source, settings, time, max_width_pixels, cancellation_token, None)?.into_png()
+    render_frame_with_tools(&tools, &source, settings, time, max_width_pixels, cancellation_token, None, None)?.into_png()
 }
 
 /// Same as [`render_frame_of_path`], for a clip that has already been probed. Use this one while
@@ -266,9 +267,22 @@ pub fn render_preview(
     theater: Option<(VideoOutputLayout, TheaterCrop)>,
     cancellation_token: &CancellationToken,
 ) -> Result<PreviewFrame> {
+    render_preview_with_cache(source, settings, time, max_width_pixels, theater, cancellation_token, None)
+}
+
+/// Reuse native decoded MP4 pixels while editing a paused frame, before applying colour or geometry.
+pub fn render_preview_with_cache(
+    source: &MediaInfo,
+    settings: &ConversionSettings,
+    time: TimeSpan,
+    max_width_pixels: i32,
+    theater: Option<(VideoOutputLayout, TheaterCrop)>,
+    cancellation_token: &CancellationToken,
+    cache: Option<&PreviewFrameCache>,
+) -> Result<PreviewFrame> {
     throw_if_cancellation_requested(cancellation_token)?;
     let theater = theater.map(|(layout, crop)| TheaterPreview::new(layout, crop));
-    render_frame_with_tools(&ffmpeg_installation::locate()?, source, settings, time, max_width_pixels, cancellation_token, theater)
+    render_frame_with_tools(&ffmpeg_installation::locate()?, source, settings, time, max_width_pixels, cancellation_token, theater, cache)
 }
 
 /// Renders a Theater preview with the same rectilinear framing as the exported movie.
@@ -601,6 +615,7 @@ pub(crate) fn clamp_to_last_frame(source: &MediaInfo, time: TimeSpan) -> TimeSpa
 }
 
 /// The private `RenderFrameAsync` of the C#. (`theater` defaults to null.)
+#[allow(clippy::too_many_arguments)]
 fn render_frame_with_tools(
     tools: &FFmpegToolPaths,
     source: &MediaInfo,
@@ -609,6 +624,7 @@ fn render_frame_with_tools(
     max_width_pixels: i32,
     cancellation_token: &CancellationToken,
     theater: Option<TheaterPreview>,
+    cache: Option<&PreviewFrameCache>,
 ) -> Result<PreviewFrame> {
     crate::api::Error::throw_if_less_than(max_width_pixels, 2, "maxWidthPixels")?;
 
@@ -631,6 +647,7 @@ fn render_frame_with_tools(
             cancellation_token,
             None,
             theater.as_ref(),
+            cache,
         )?;
         if rows.is_empty() {
             return Err(create_no_frame_exception(&source.path, time));

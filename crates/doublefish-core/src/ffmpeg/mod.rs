@@ -83,6 +83,7 @@ pub(crate) mod nvdec_mp4_preview;
 mod nvdec_native;
 pub(crate) mod nvdec_preview_decoder;
 pub(crate) mod precise_preview;
+mod preview_frame_cache;
 pub mod preview_renderer;
 pub(crate) mod r5c_mp4_source_preview;
 pub mod still_image_exporter;

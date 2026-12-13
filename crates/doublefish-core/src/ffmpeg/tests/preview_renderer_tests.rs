@@ -185,6 +185,41 @@ fn probe(path: &str) -> MediaInfo {
 }
 
 #[test]
+fn paused_mp4_cache_preserves_pixels_after_horizon_changes() {
+    let Some(path) = crate::support::test_support::file_text("DOUBLEFISH_TEST_R5C_MP4_CLIP") else {
+        println!("paused_mp4_cache skipped: set DOUBLEFISH_TEST_R5C_MP4_CLIP.");
+        return;
+    };
+    if ffmpeg_test_support::skip_because_ffmpeg_is_missing("paused_mp4_cache") {
+        return;
+    }
+    let token = CancellationToken::none();
+    let source = probe(&path);
+    let lens = crate::calibration::clip_calibration::read(&path, &source, &token).unwrap().model;
+    if !source.is_r5c_dual_fisheye_mp4(lens.as_ref()) {
+        println!("paused_mp4_cache skipped: needs a calibrated R5 C MP4.");
+        return;
+    }
+    let mut settings = calibrated_settings::create(&source, &lens.unwrap(), ProjectionMode::Precise).unwrap();
+    if r5c_mp4_source_preview::try_create_converter(&source, settings.lens_model.as_ref(), Some(&settings.color), &token).0.is_none() {
+        println!("paused_mp4_cache skipped: this clip requires the FFmpeg colour conversion path.");
+        return;
+    }
+    let cache = preview_renderer::PreviewFrameCache::default();
+    let time = TimeSpan::from_seconds(2.0);
+    let render = |settings: &ConversionSettings, cache: Option<&preview_renderer::PreviewFrameCache>| {
+        let frame = preview_renderer::render_preview_with_cache(&source, settings, time, 1000, None, &token, cache).unwrap();
+        let preview_renderer::PreviewFrame::Rgb24 { rows, .. } = frame else { panic!("expected RGB24") };
+        rows
+    };
+    render(&settings, Some(&cache));
+    assert!(cache.may_reuse(&source, time));
+    settings.horizon = crate::api::Rotation::new(0.0, 0.0, 1.0);
+    let cached = render(&settings, Some(&cache));
+    assert!(cached == render(&settings, None));
+}
+
+#[test]
 fn managed_avc_preview_assist_requires_both_the_recorded_profile_and_selected_transform() {
     let source = MediaInfo {
         video_codec: "h264".to_string(),

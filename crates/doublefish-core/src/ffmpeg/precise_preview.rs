@@ -48,6 +48,7 @@ use super::precise_decode_size;
 use super::precise_frame_format::{self, PreciseFrameFormat};
 use super::precise_frame_window::PreciseFrameWindow;
 use super::preview_command_builder;
+use super::preview_frame_cache::PreviewFrameCache;
 use super::r5c_mp4_source_preview;
 use super::theater_preview::{self, TheaterPreview};
 use super::{throw_if_cancellation_requested, Error, Result};
@@ -218,6 +219,7 @@ pub(crate) fn render_raw_source(
 /// - `plan_cache`: where the remap maps are kept between calls; `None` =
 ///   [`RemapPlanCache::for_previews`]. Tests pass their own, so that they can count what a render builds.
 /// - `theater`: the selected Theater crop, when applicable.
+/// - `frame_cache`: the editor's last native MP4 frame, if available.
 ///
 /// Returns RGB24 rows, or an empty vector when FFmpeg found no frame at that time. Fails with
 /// `FFmpegFailed` when FFmpeg could not decode the frame.
@@ -231,10 +233,11 @@ pub(crate) fn render(
     cancellation_token: &CancellationToken,
     plan_cache: Option<&RemapPlanCache>,
     theater: Option<&TheaterPreview>,
+    frame_cache: Option<&PreviewFrameCache>,
 ) -> Result<(i32, i32, Vec<u8>)> {
     let cache = plan_cache.unwrap_or_else(|| RemapPlanCache::for_previews());
     render_slots().run(
-        || render_rgb(tools, source, settings, frame_time, max_width_pixels, Some(cache), cancellation_token, theater, true),
+        || render_rgb(tools, source, settings, frame_time, max_width_pixels, Some(cache), cancellation_token, theater, true, frame_cache),
         cancellation_token,
     )?
 }
@@ -260,6 +263,7 @@ pub(crate) fn render_still_rgb(
                 cancellation_token,
                 None,
                 false,
+                None,
             )
         },
         cancellation_token,
@@ -278,6 +282,7 @@ fn render_rgb(
     cancellation_token: &CancellationToken,
     theater: Option<&TheaterPreview>,
     single_view: bool,
+    frame_cache: Option<&PreviewFrameCache>,
 ) -> Result<(i32, i32, Vec<u8>)> {
     let model = settings
         .lens_model
@@ -300,12 +305,18 @@ fn render_rgb(
                 source.video_start_time,
             )?
         };
-        let input = read_video_frame(
-            tools,
-            to_frame_bytes(picture.source_frame_bytes())?,
-            &|target| r5c_mp4_source_preview::build_decode_arguments(source, &window, target),
-            cancellation_token,
-        )?;
+        let decode = || {
+            read_video_frame(
+                tools,
+                to_frame_bytes(picture.source_frame_bytes())?,
+                &|target| r5c_mp4_source_preview::build_decode_arguments(source, &window, target),
+                cancellation_token,
+            )
+        };
+        let input = match frame_cache {
+            Some(cache) => cache.get_or_decode(source, frame_time, &tools.ffmpeg_path, cancellation_token, decode)?,
+            None => Arc::new(decode()?),
+        };
         if input.is_empty() {
             return Ok((0, 0, Vec::new()));
         }

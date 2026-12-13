@@ -4,7 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use doublefish_core::api::{EncoderOptions, ExportRequest, MediaInfo, VideoCodec};
+use doublefish_core::api::{EncoderOptions, ExportRequest, MediaInfo, ProjectionMode, VideoCodec};
+use doublefish_core::ffmpeg::preview_renderer::PreviewFrameCache;
 use doublefish_core::ffmpeg::{ffmpeg_installation, media_probe};
 use doublefish_core::lenses::circle_detector;
 use doublefish_core::CancellationTokenSource;
@@ -91,6 +92,7 @@ pub struct AppState {
     pub picture_version: u64,
     pub preview_hint: Option<String>,
     preview_due: Option<Instant>,
+    preview_cache: PreviewFrameCache,
     // The timeline moved during a render. The next render takes the latest position.
     seek_pending: bool,
     preview_job: Option<(u64, CancellationTokenSource)>,
@@ -168,6 +170,7 @@ impl AppState {
             picture_version: 0,
             preview_hint: Some("Select a video or photo in Media to preview it.".to_owned()),
             preview_due: None,
+            preview_cache: PreviewFrameCache::default(),
             seek_pending: false,
             preview_job: None,
             playback_job: None,
@@ -272,6 +275,7 @@ impl AppState {
         }
         self.cancel_circle_detection();
         self.stop_preview();
+        self.preview_cache = PreviewFrameCache::default();
         self.remember_clip_edits();
         // `ResetParallaxControls` and `ResetStabilization`: an analysis that ends from now on
         // belongs to a clip that is no longer open.
@@ -364,9 +368,13 @@ impl AppState {
         self.fix_preview_width_choice();
         self.stop_preview();
         if self.editor_enabled() && !self.closing {
-            // A CRM clip follows the edits sooner (`_seekTimer.Interval` of `ConfigureRawDevelopment`).
-            let raw = self.session.as_ref().is_some_and(|session| session.clip.is_cinema_raw);
-            self.preview_due = Some(Instant::now() + if raw { Duration::from_millis(90) } else { PREVIEW_DELAY });
+            let delay = match &self.session {
+                Some(session) if session.clip.is_cinema_raw => Duration::from_millis(90),
+                Some(session) if !self.view.show_source && session.projection == ProjectionMode::Precise
+                    && self.preview_cache.may_reuse(&session.clip.media, session.preview_time()) => Duration::from_millis(33),
+                _ => PREVIEW_DELAY,
+            };
+            self.preview_due = Some(Instant::now() + delay);
         }
     }
 
@@ -440,10 +448,11 @@ impl AppState {
         let token = operation.token();
         self.preview_job = Some((generation, operation));
         let cpu_only = self.preferences.cpu_image_processing;
+        let cache = self.preview_cache.clone();
         self.jobs.emitter.spawn("preview", move |emitter| {
             // `using var processor = CaptureImageProcessor()`.
             let _processor = doublefish_core::gpu::ProcessorScope::new(cpu_only);
-            let result = preview::render(&request, &token).map(|picture| picture.display());
+            let result = preview::render(&request, &token, Some(&cache)).map(|picture| picture.display());
             emitter.emit(AppEvent::Preview { generation, spherical: request.is_spherical(), result });
         });
     }
@@ -551,6 +560,7 @@ impl AppState {
 
         // No playback job is active here. Keep any audio primed for this playhead.
         self.cancel_frame_render();
+        self.preview_cache = PreviewFrameCache::default();
         self.set_status("Preparing playback…");
         let generation = self.next_generation();
         let operation = CancellationTokenSource::new();
