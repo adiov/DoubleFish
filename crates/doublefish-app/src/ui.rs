@@ -290,6 +290,7 @@ impl DoubleFishApp {
         egui::CentralPanel::default().frame(outer).show(ui, |ui| {
             egui::Panel::top("top_bar").frame(Frame::new()).show_separator_line(false).show(ui, |ui| {
                 self.top_bar(ui);
+                self.update_notice(ui);
                 ui.add_space(12.0);
             });
             egui::Panel::bottom("status_line").frame(Frame::new()).show_separator_line(false).show(ui, |ui| {
@@ -374,6 +375,22 @@ impl DoubleFishApp {
                 crate::menus::menu_bar(ui, &mut self.state);
             });
         });
+    }
+
+    fn update_notice(&mut self, ui: &mut egui::Ui) {
+        let Some(release) = &self.state.update else { return };
+        ui.add_space(6.0);
+        let (open, dismiss) = ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("DoubleFish {} is available.", release.version())).color(ACCENT));
+            let open = ui.link("View release").on_hover_text(release.url()).clicked();
+            (open, ui.small_button("Dismiss").clicked())
+        }).inner;
+        if open && crate::platform::open_path(&release.url(), false).is_err() {
+            self.state.set_status(format!("Couldn’t open {}.", release.url()));
+        }
+        if dismiss {
+            self.state.update = None;
+        }
     }
 
     fn media_column(&mut self, ui: &mut egui::Ui) {

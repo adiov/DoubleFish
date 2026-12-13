@@ -13,6 +13,8 @@ Try the **RF-S3.9mm Original Clip** from [Canon’s sample page](https://app.ssw
 
 The Windows build is unsigned and the macOS build is unnotarized. After verifying the ZIP, follow your system’s per-app instructions or build locally. [Windows SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [macOS Gatekeeper](https://support.apple.com/en-us/102445)
 
+On launch, the desktop app checks GitHub for a newer stable DoubleFish release in the background. Select **View release** to open its release page or **Dismiss** to hide the notice for this session. DoubleFish never downloads or installs updates automatically.
+
 ## Command-line interface
 
 Use `doublefish` to inspect clips, render still previews, and automate exports. Run `doublefish --help` for all commands and options. The examples assume the CLI is on your `PATH`. From the extracted folder, use `.\doublefish.exe` in PowerShell or `./doublefish` on macOS.

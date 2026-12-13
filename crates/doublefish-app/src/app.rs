@@ -67,6 +67,7 @@ pub struct AppState {
     pub jobs: Jobs,
     pub status: String,
     pub status_tooltip: Option<String>,
+    pub update: Option<crate::updates::Release>,
 
     pub library: Library,
     pub session: Option<ClipSession>,
@@ -151,6 +152,7 @@ impl AppState {
             jobs: Jobs::new(ctx),
             status: String::new(),
             status_tooltip: None,
+            update: None,
             library,
             session: None,
             clip_details: String::new(),
@@ -917,6 +919,7 @@ impl AppState {
 
     fn handle_event(&mut self, event: AppEvent) {
         match event {
+            AppEvent::UpdateAvailable(release) => self.update = Some(release),
             AppEvent::ClipOpened { generation, path, result } => {
                 if self.opening.as_ref().is_some_and(|(current, _)| *current == generation) {
                     self.opening = None;

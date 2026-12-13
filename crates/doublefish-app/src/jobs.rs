@@ -21,6 +21,7 @@ pub enum DetectedCircles {
 /// Everything a worker thread can tell the window. `generation` values let the window drop the
 /// result of work it has since replaced.
 pub enum AppEvent {
+    UpdateAvailable(crate::updates::Release),
     ClipOpened { generation: u64, path: String, result: Result<Box<OpenedClip>, AppError> },
     Preview { generation: u64, spherical: bool, result: Result<DisplayPicture, AppError> },
     Playback { generation: u64, spherical: bool, event: PlaybackEvent },

@@ -55,6 +55,7 @@ mod saved_analysis;
 mod session;
 mod smoke;
 mod ui;
+mod updates;
 
 use eframe::egui;
 
@@ -201,6 +202,7 @@ fn main() {
             state.persist_preferences = persist;
             if persist {
                 state.clip_edits.use_data_folder();
+                updates::check_on_launch(&state.jobs.emitter);
             }
             if let Some(folder) = data_folder_override() {
                 state.clip_edits.use_folder(folder);
