@@ -436,6 +436,7 @@ pub(crate) struct Mp4Projection {
     eye_size: i32,
     theater: Option<TheaterGeometry>,
     mono: bool,
+    keep_even_rows_only: bool,
     converter: R5CMp4RgbConverter,
     view_assist: Option<&'static R5CMp4ViewAssist>,
     /// Also the `ParallelOptions.CancellationToken` of the C#.
@@ -483,7 +484,7 @@ impl Mp4Projection {
             return Ok(None);
         };
 
-        Ok(Some(Mp4Projection::new(source, settings, eye_size, theater, mono, converter, view_assist, cancellation_token)?))
+        Ok(Some(Mp4Projection::new(source, settings, eye_size, theater, mono, false, converter, view_assist, cancellation_token)?))
     }
 
     /// The C# constructor: a projection through a converter the caller made (the precise export
@@ -496,18 +497,22 @@ impl Mp4Projection {
         eye_size: i32,
         theater: Option<&TheaterGeometry>,
         mono: bool,
+        keep_even_rows_only: bool,
         converter: R5CMp4RgbConverter,
         view_assist: Option<&'static R5CMp4ViewAssist>,
         cancellation_token: &CancellationToken,
     ) -> Result<Mp4Projection> {
         let width = theater.map_or(eye_size, TheaterGeometry::width).checked_mul(if mono { 1 } else { 2 }).ok_or(Error::Overflow)?;
-        let height = theater.map_or(eye_size, TheaterGeometry::height);
+        // Half-height Stereo360 retains rows 0, 2, ... at their original latitudes.
+        // Only the stored height changes. The mapper still needs the full eye size.
+        let height = theater.map_or(eye_size, TheaterGeometry::height) / if keep_even_rows_only { 2 } else { 1 };
         Ok(Mp4Projection {
             source: source.clone(),
             settings: settings.clone(),
             eye_size,
             theater: theater.cloned(),
             mono,
+            keep_even_rows_only,
             converter,
             view_assist,
             cancellation_token: cancellation_token.clone(),
@@ -572,10 +577,13 @@ impl Mp4Projection {
             requests.truncate(1);
         }
 
-        let map = if self.settings.stabilization.is_none() {
+        // The shared preview cache holds full-height maps. Keep a reduced map local to this export.
+        let map = if self.settings.stabilization.is_none() && !self.keep_even_rows_only {
             rgb24_preview_map::get_or_build(&requests, self.theater.as_ref(), &self.cancellation_token)?
         } else {
-            Arc::new(rgb24_preview_map::build(&requests, self.theater.as_ref(), &self.cancellation_token, false, None, 0, None)?)
+            Arc::new(rgb24_preview_map::build(
+                &requests, self.theater.as_ref(), &self.cancellation_token, self.keep_even_rows_only, None, 0, None,
+            )?)
         };
         self.map = Some(Arc::clone(&map));
         self.map_rotation = correction;

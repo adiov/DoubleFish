@@ -135,3 +135,59 @@ fn planar_sixteen_bit_rgb_becomes_eight_bit_rows_on_ffmpegs_scale_where_white_is
     // 255 x 256 (overshoot of the bicubic kernel, or a LUT's own full scale) are limited to 255.
     assert_eq!(vec![1_u8, 0, 0, 255, 255, 127], rows);
 }
+
+#[test]
+fn half_height_stereo360_mp4_projects_exactly_the_rows_used_by_the_420_packer() {
+    use crate::api::{BuiltInColorTransform, ColorTransform, LensMaskMode, Rotation, StabilizationPath};
+    use crate::color::r5c_mp4_view_assist::R5CMp4ViewAssist;
+    use crate::ffmpeg::precise_preview::Mp4Projection;
+    use crate::remap::yuv_code;
+    use crate::CancellationToken;
+
+    // Select the real 8K Log 3 response, then exercise it on a small synthetic 4:2:2 frame.
+    let camera = MediaInfo {
+        width: 8192,
+        height: 4320,
+        color_range: Some("pc".into()),
+        color_matrix: Some("bt709".into()),
+        has_recorded_canon_log3: true,
+        has_recorded_canon_log3_cinema_gamut: true,
+        ..clip()
+    };
+    let color = ColorTransform::from_built_in(BuiltInColorTransform::CanonLog3CinemaGamutViewAssist);
+    let assist = R5CMp4ViewAssist::try_create(&camera, Some(&color)).unwrap();
+    let source = MediaInfo { width: 256, height: 136, ..camera };
+    let lens = factory_lens_defaults::create_model(factory_lens_defaults::rf_52mm_dual_fisheye(), source.width, source.height, None, None).unwrap();
+    let mut settings = calibrated_settings::create(&source, &lens, ProjectionMode::Precise).unwrap();
+    settings.lens_mask = LensMaskMode::Feathered;
+    settings.output_eye_size_pixels = 128;
+    settings.color = color;
+    let token = CancellationToken::none();
+    let picture = [Rotation::NONE, Rotation::new(0.3, -1.2, 0.6)];
+    let mask = [Rotation::NONE, Rotation::new(-0.2, 0.3, 0.1)];
+    for path in [None, Some(StabilizationPath::new(7, &picture, Some(&mask)).unwrap())] {
+        settings.stabilization = path;
+        let [mut full, mut half] = [false, true].map(|even_only| {
+            let converter = assist.create_converter(&source, &token).unwrap();
+            Mp4Projection::new(&source, &settings, 128, None, false, even_only, converter, Some(assist), &token).unwrap()
+        });
+        assert_eq!((full.width(), full.height()), (256, 128));
+        assert_eq!((half.width(), half.height()), (256, 64));
+        let input: Vec<u8> = (0..full.source_frame_bytes() / 2)
+            .flat_map(|i| (((i * 43 + i / 17) % 1024) as u16).to_le_bytes())
+            .collect();
+        let mut full_rgb = vec![0; 256 * 128 * 3];
+        let mut half_rgb = vec![0; 256 * 64 * 3];
+        let mut expected = vec![0; 256 * 64 * 3 / 2];
+        let mut actual = vec![0; expected.len()];
+        for frame in [7, 8] {
+            full.render(&input, &mut full_rgb, frame).unwrap();
+            half.render(&input, &mut half_rgb, frame).unwrap();
+            assert!(half_rgb.windows(2).any(|p| p[0] != p[1]));
+            assert!(half_rgb.chunks_exact(256 * 3).eq(full_rgb.chunks_exact(256 * 3).step_by(2)));
+            yuv_code::from_packed_rgb24_to_limited_420(&full_rgb, &mut expected, 256, 128, &token, true).unwrap();
+            yuv_code::from_packed_rgb24_to_limited_420(&half_rgb, &mut actual, 256, 64, &token, false).unwrap();
+            assert!(expected == actual, "packed 4:2:0 differs on frame {frame}");
+        }
+    }
+}

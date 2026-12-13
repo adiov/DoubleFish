@@ -541,14 +541,16 @@ pub(crate) fn run(
                     settings.output_eye_size_pixels,
                     theater.as_ref(),
                     false,
+                    half_height_stereo360,
                     converter,
                     camera_view_assist,
                     step_cancellation_token,
                 )?;
                 let (width, height) = (projection.width(), projection.height());
                 let pixels = width.checked_mul(height).ok_or(Error::Overflow)?;
-                let mut projected_rgb = vec![0_u8; 3_i32.checked_mul(pixels).ok_or(Error::Overflow)? as usize];
-                let output_bytes = pixels.checked_mul(3).ok_or(Error::Overflow)? / if half_height_stereo360 { 4 } else { 2 };
+                let rgb_bytes = pixels.checked_mul(3).ok_or(Error::Overflow)?;
+                let mut projected_rgb = vec![0_u8; rgb_bytes as usize];
+                let output_bytes = rgb_bytes / 2;
                 let mut source_frame = window.first_frame_index;
                 let source_frame_bytes = to_frame_bytes(projection.source_frame_bytes())?;
                 return raw_frame_pipeline::run(
@@ -560,14 +562,8 @@ pub(crate) fn run(
                     &mut |input: &[u8], output: &mut [u8]| {
                         projection.render(input, &mut projected_rgb, source_frame)?;
                         source_frame = source_frame.wrapping_add(1);
-                        yuv_code::from_packed_rgb24_to_limited_420(
-                            &projected_rgb,
-                            output,
-                            width,
-                            height,
-                            step_cancellation_token,
-                            half_height_stereo360,
-                        )?;
+                        // The projection has already selected the rows the encoder takes.
+                        yuv_code::from_packed_rgb24_to_limited_420(&projected_rgb, output, width, height, step_cancellation_token, false)?;
                         Ok(())
                     },
                     Some(encoding_progress),
