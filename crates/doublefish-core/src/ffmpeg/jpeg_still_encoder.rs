@@ -64,7 +64,7 @@ pub(crate) fn encode(
             crate::api::Error::throw_if_any_error(&settings.validate(Some(&request.source)))?;
         }
 
-        let (width, height, rows) = if request.is_theater() {
+        let (width, height, mut rows) = if request.is_theater() {
             theater_still_renderer::render(
                 tools,
                 &request.source,
@@ -79,6 +79,9 @@ pub(crate) fn encode(
         };
         if rows.is_empty() {
             return Err(ffmpeg_errors::failed("The source image did not contain a decodable frame.", 0, String::new()));
+        }
+        if let Some(correction) = settings.eye_match {
+            correction.apply_stereo_rgb24(&mut rows, width as usize);
         }
 
         arguments.extend(["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size"].map(str::to_string));
@@ -136,7 +139,11 @@ fn encode_largest_360(
     let eye_size = settings.output_eye_size_pixels;
     let expected_bytes = width.checked_mul(eye_size).and_then(|pixels| pixels.checked_mul(3)).ok_or(Error::Overflow)?;
     let stereo_rgb = if settings.projection == ProjectionMode::Precise {
-        precise_preview::render_still_rgb(tools, &request.source, &settings, cancellation_token)?.2
+        let (_, _, mut rows) = precise_preview::render_still_rgb(tools, &request.source, &settings, cancellation_token)?;
+        if let Some(correction) = settings.eye_match {
+            correction.apply_stereo_rgb24(&mut rows, width as usize);
+        }
+        rows
     } else {
         let graph = format!(
             "{};{}format=rgb24{OUTPUT_LABEL}",
@@ -281,6 +288,61 @@ mod tests {
         assert!(luminance.starts_with("216,144,136,216,320,"), "{luminance}");
         let chrominance = format_quantization_matrix(&CHROMINANCE_TABLE, 5000 / 30);
         assert!(chrominance.ends_with(",1312,1312"), "{chrominance}");
+    }
+
+    #[test]
+    fn eye_match_only_changes_the_right_eye_of_a_stereo_jpeg() {
+        use crate::api::ConversionSettings;
+        use crate::calibration::{calibrated_settings, factory_lens_defaults};
+        use crate::color::eye_match::EyeMatch;
+        use crate::ffmpeg::media_probe;
+        use crate::ffmpeg::tests::ffmpeg_test_support::{self, SyntheticClipFixture};
+
+        if ffmpeg_test_support::skip_because_ffmpeg_is_missing("eye_match_only_changes_the_right_eye_of_a_stereo_jpeg") {
+            return;
+        }
+        let clips = SyntheticClipFixture::shared();
+        let tools = ffmpeg_test_support::tools().unwrap();
+        let token = CancellationToken::none();
+        let jpeg = clips.new_output_path(".jpg");
+        ffmpeg_test_support::run_ffmpeg(&[
+            "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=gray:size=640x320",
+            "-frames:v", "1", "-update", "1", &jpeg,
+        ]);
+        let source = media_probe::probe(&jpeg, &token).unwrap();
+        let model = factory_lens_defaults::create_model(
+            factory_lens_defaults::rf_s_39mm_dual_fisheye(), source.width, source.height, None, None,
+        ).unwrap();
+        for (projection, layout) in [
+            (ProjectionMode::Fast, StillImageLayout::Stereo180),
+            (ProjectionMode::Precise, StillImageLayout::Stereo180),
+            (ProjectionMode::Precise, StillImageLayout::Theater16x9),
+            (ProjectionMode::Precise, StillImageLayout::MonoTheater),
+        ] {
+            let settings = ConversionSettings {
+                output_eye_size_pixels: 256,
+                eye_match: EyeMatch::new([0.75; 3]),
+                ..calibrated_settings::create(&source, &model, projection).unwrap()
+            };
+            let path = clips.new_output_path(".jpg");
+            let request = StillImageExportRequest {
+                layout,
+                ..StillImageExportRequest::new(source.clone(), path.clone(), settings)
+            };
+            encode(tools, &request, &path, &token).unwrap();
+            let args = ["-loglevel", "error", "-i", &path, "-pix_fmt", "rgb24", "-threads:v", "1", "-f", "rawvideo", "pipe:1"]
+                .map(str::to_string);
+            let decoded = ffmpeg_process::run_and_capture_output(&tools.ffmpeg_path, &args, &token).unwrap();
+            assert_eq!(decoded.exit_code, 0, "{}", decoded.standard_error);
+            let (w, h) = request.output_dimensions();
+            let sample = |x: i32| decoded.standard_output[((h / 2 * w + x) * 3) as usize];
+            // Both eyes start neutral grey. In mono, check both sides of the one picture.
+            let left = sample(w / 4);
+            let right = sample(3 * w / 4);
+            assert!(left.abs_diff(128) <= 5, "{projection:?} {layout:?} reference: {left}");
+            let expected = if request.is_monoscopic() { 128 } else { 96 };
+            assert!(right.abs_diff(expected) <= 5, "{projection:?} {layout:?} corrected: {right}");
+        }
     }
 
     /// The encoder's part of the C# test `PreviewRendererTests.JpegExportWritesTheSelectedStereoLayout`

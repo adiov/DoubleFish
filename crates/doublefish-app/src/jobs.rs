@@ -31,6 +31,7 @@ pub enum AppEvent {
     CirclesDetected { generation: u64, result: Result<DetectedCircles, AppError> },
     Library(crate::library::LibraryEvent),
     Corrections(crate::corrections::CorrectionsEvent),
+    Stereo(crate::stereo::StereoEvent),
     Raw(crate::raw_development::RawEvent),
     Batch(crate::batch::BatchEvent),
     Desktop(crate::desktop_mcp::Request),

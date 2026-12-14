@@ -147,6 +147,58 @@ fn streaming_preview_matches_paused_preview_and_honors_exclusive_end() {
 }
 
 #[test]
+fn eye_match_is_applied_once_to_the_viewers_right_eye_in_paused_and_streaming_previews() {
+    use crate::color::eye_match::EyeMatch;
+
+    if ffmpeg_test_support::skip_because_ffmpeg_is_missing("eye_match_in_paused_and_streaming_previews") {
+        return;
+    }
+    let clips = SyntheticClipFixture::shared();
+    let source = probe(&clips.ten_bit_clip_with_audio_path);
+    let lens = factory_lens_defaults::create_model(
+        factory_lens_defaults::rf_s_39mm_dual_fisheye(), source.width, source.height, None, None,
+    ).unwrap();
+    let token = CancellationToken::none();
+    let correction = EyeMatch::new([0.8, 0.9, 0.75]).unwrap();
+    const WIDTH: i32 = 240;
+    let range = TrimRange::new(None, Some(TimeSpan::from_seconds(0.03)));
+    for (mode, layout) in [
+        (ProjectionMode::Fast, None),
+        (ProjectionMode::Precise, None),
+        // Theater uses Precise internally regardless of the selected VR mode.
+        (ProjectionMode::Fast, Some(VideoOutputLayout::StereoTheater)),
+        (ProjectionMode::Fast, Some(VideoOutputLayout::MonoTheater)),
+    ] {
+        let mut settings = calibrated_settings::create(&source, &lens, mode).unwrap();
+        let paused = |settings: &ConversionSettings| {
+            let frame = preview_renderer::render_preview(
+                &source, settings, TimeSpan::ZERO, WIDTH, layout.map(|l| (l, TheaterCrop::Wide)), &token,
+            ).unwrap();
+            match frame {
+                preview_renderer::PreviewFrame::Rgb24 { rows, .. } => rows,
+                preview_renderer::PreviewFrame::Png(bytes) => decode_png(clips, &bytes, &token),
+            }
+        };
+        let mut expected = paused(&settings);
+        settings.eye_match = Some(correction);
+        let actual = paused(&settings);
+        if layout != Some(VideoOutputLayout::MonoTheater) {
+            correction.apply_stereo_rgb24(&mut expected, WIDTH as usize);
+        }
+        assert_eq!(expected.len(), actual.len());
+        assert!(actual == expected, "{mode:?} {layout:?} preview differs from the matched reference");
+
+        let mut playback = match layout {
+            Some(layout) => VideoPlayback::open_theater(&source, &settings, &range, WIDTH, layout, TheaterCrop::Wide, &token),
+            None => VideoPlayback::open(&source, Some(&settings), &range, WIDTH, &token),
+        }.unwrap();
+        let mut pixels = vec![0; actual.len()];
+        assert!(playback.read_next_frame(&mut pixels).unwrap());
+        assert!(actual == pixels, "{mode:?} {layout:?} playback differs from the paused preview");
+    }
+}
+
+#[test]
 fn r5c_avc_precise_preview_uses_the_emitted_frame_for_picture_and_mask_corrections() {
     if ffmpeg_test_support::skip_because_ffmpeg_is_missing(
         "r5c_avc_precise_preview_uses_the_emitted_frame_for_picture_and_mask_corrections",

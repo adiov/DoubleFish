@@ -119,6 +119,7 @@ pub struct AppState {
     pub raw: crate::raw_development::RawState,
     /// Stereo alignment and stabilization (corrections.rs).
     pub corrections: crate::corrections::CorrectionsState,
+    pub stereo: crate::stereo::StereoState,
     /// "Export multiple…" (batch.rs).
     pub batch: crate::batch::BatchState,
     /// The sound of the playing preview (audio.rs).
@@ -191,6 +192,7 @@ impl AppState {
             persist_preferences: false,
             raw: Default::default(),
             corrections: Default::default(),
+            stereo: Default::default(),
             batch: Default::default(),
             audio: Default::default(),
             preferences,
@@ -292,6 +294,7 @@ impl AppState {
         // `ResetParallaxControls` and `ResetStabilization`: an analysis that ends from now on
         // belongs to a clip that is no longer open.
         crate::corrections::leave_clip(self);
+        crate::stereo::leave_clip(self);
         crate::library::sync_folder_selection(self, path);
         self.session = None;
         self.picture = None;
@@ -352,7 +355,9 @@ impl AppState {
             return;
         }
         // The first preview of a new clip waits for its stereo alignment (`AnalyzeParallaxAsync`).
-        if crate::corrections::clip_ready(self) {
+        let waiting = crate::corrections::clip_ready(self);
+        crate::stereo::restored(self);
+        if waiting {
             return;
         }
         self.render_preview_now();
@@ -377,6 +382,7 @@ impl AppState {
 
     /// `SchedulePreview`: renders the frame once the edits pause.
     pub fn schedule_preview(&mut self) {
+        crate::stereo::edits_changed(self);
         self.fix_preview_width_choice();
         self.stop_preview();
         if self.editor_enabled() && !self.closing {
@@ -427,6 +433,7 @@ impl AppState {
     /// Called every frame: starts the scheduled render when its time has come.
     pub fn tick(&mut self) {
         crate::corrections::tick(self);
+        crate::stereo::tick(self);
         if self.preview_due.is_some_and(|due| Instant::now() >= due) {
             self.preview_due = None;
             self.render_preview_now();
@@ -772,6 +779,9 @@ impl AppState {
     }
 
     fn build_single_export(&self) -> Result<(ExportJob, Vec<String>, bool), String> {
+        if self.stereo.matching {
+            return Err(crate::stereo::MATCH_PENDING.into());
+        }
         let session = self.session.as_ref().ok_or("Open a clip first.")?;
         let media = session.clip.media.clone();
         let settings = session.read_settings(true, &self.colour, &self.export, &self.view)?;
@@ -976,6 +986,7 @@ impl AppState {
             }
             AppEvent::Library(event) => self.library_event(event),
             AppEvent::Corrections(event) => crate::corrections::handle_event(self, event),
+            AppEvent::Stereo(event) => crate::stereo::handle_event(self, event),
             AppEvent::Raw(event) => crate::raw_development::handle_event(self, event),
             AppEvent::Batch(event) => crate::batch::handle_event(self, event),
             AppEvent::Desktop(request) => request.handle(self),
@@ -1088,6 +1099,7 @@ impl AppState {
         self.closing = true;
         crate::library::stop_library_work(self);
         crate::corrections::shutting_down(self);
+        crate::stereo::leave_clip(self);
         self.stop_preview();
         if let Some((_, operation)) = self.opening.take() {
             operation.cancel();

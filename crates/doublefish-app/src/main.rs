@@ -54,6 +54,8 @@ mod raw_ui;
 mod saved_analysis;
 mod session;
 mod smoke;
+mod stereo;
+mod stereo_ui;
 mod ui;
 mod updates;
 

@@ -46,6 +46,7 @@ pub use automatic_stabilization::{StabilizationDetectionMode, StabilizationStren
 
 // The parallax file group.
 pub mod alignment_inspection;
+pub mod stereo_comfort;
 pub mod automatic_parallax;
 pub mod eos_vr_clip_sidecar;
 pub(crate) mod parallax_feature_grid;

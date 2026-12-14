@@ -24,6 +24,7 @@ use doublefish_core::api::{
     ProjectionMode, RawColorSpace, RawDevelopmentSettings, RawGamma, RawWhiteBalanceMode, RawWhiteBalanceSample, TheaterCrop,
     TheaterDisplayMode, VideoOutputLayout,
 };
+use doublefish_core::color::eye_match::EyeMatch;
 use doublefish_core::corrections::{automatic_parallax, AutomaticParallaxResult, StabilizationDetectionMode, StabilizationStrength};
 use doublefish_core::TimeSpan;
 use doublefish_core::ffmpeg::still_image_exporter::StillImageLayout;
@@ -42,6 +43,7 @@ pub(crate) use legacy_clip_colour::restore_clip_colour;
 
 /// The folder of the saved edits inside the data folder (`ClipEditsDirectory`).
 pub const CLIP_EDITS_FOLDER_NAME: &str = "clip-edits-v1";
+const EYE_MATCH_GAINS: &str = "EyeMatchGains";
 
 const PROJECTIONS: [ProjectionMode; 2] = [ProjectionMode::Fast, ProjectionMode::Precise];
 const LENS_MASKS: [LensMaskMode; 4] =
@@ -429,6 +431,8 @@ pub struct ClipEdits {
     pub lens_mask: LensMaskMode,
     pub raw_development: Option<RawDevelopmentSettings>,
     pub colour: Option<ColourEdits>,
+    /// Matched RGB gains are local to the recording even when its colour transform is shared.
+    pub eye_match: Option<EyeMatch>,
     /// The "Apply alignment" switch (from the alignment section, see `CorrectionChoices`).
     pub use_automatic_parallax: Option<bool>,
     /// `StabilizationStrength` as its number.
@@ -465,6 +469,7 @@ impl ClipEdits {
             lens_mask: session.vr_lens_mask(),
             raw_development: session.raw_development.clone().filter(|_| session.clip.is_cinema_raw),
             colour: session.clip.is_cinema_raw.then(|| ColourEdits::capture(colour)),
+            eye_match: session.eye_match.filter(|_| !session.is_single_fisheye()),
             use_automatic_parallax: None,
             stabilization: None,
             trim_start: session.trim_start.clone(),
@@ -548,6 +553,10 @@ impl ClipEdits {
                 None => None,
                 Some(value) => Some(ColourEdits::from_json(value)?),
             },
+            eye_match: match member(object, EYE_MATCH_GAINS) {
+                None => None,
+                Some(value) => Some(EyeMatch::new(serde_json::from_value(value.clone()).ok()?)?),
+            },
             use_automatic_parallax: match member(object, "UseAutomaticParallax") {
                 None => None,
                 Some(value) => Some(value.as_bool()?),
@@ -586,6 +595,9 @@ impl ClipEdits {
         object.insert("LensMask".into(), Value::from(self.lens_mask as i32));
         object.insert("RawDevelopment".into(), self.raw_development.as_ref().map_or(Value::Null, raw_development_to_json));
         object.insert("Colour".into(), self.colour.as_ref().map_or(Value::Null, ColourEdits::to_json));
+        if let Some(eye_match) = self.eye_match {
+            object.insert(EYE_MATCH_GAINS.into(), serde_json::json!(eye_match.gains()));
+        }
         object.insert("UseAutomaticParallax".into(), optional(self.use_automatic_parallax));
         object.insert("Stabilization".into(), optional(self.stabilization));
         object.insert("TrimStart".into(), Value::from(self.trim_start.as_str()));
@@ -806,6 +818,8 @@ impl TrackedClipEdits {
             Some(Value::Object(saved)) => saved,
             _ => Map::new(),
         };
+        // A disabled match omits the optional field, so clear any gains from the previous save.
+        settings.remove(EYE_MATCH_GAINS);
         settings.extend(self.settings.to_json());
         document.insert("Settings".into(), Value::Object(settings));
         self.analysis.write_to(&mut document);
@@ -1229,6 +1243,7 @@ impl ClipEditsStore {
             edits.pitch.apply(&mut session.horizon[1]);
             edits.roll.apply(&mut session.horizon[2]);
             session.swap_eyes = edits.swap_eyes;
+            session.eye_match = edits.eye_match.filter(|_| !session.is_single_fisheye());
         } else {
             let projection = session.projection;
             session.set_projection_mode(projection, export);
@@ -1420,6 +1435,42 @@ pub mod tests {
         third.restore(&mut changed, &mut changed_export, &mut colour);
         assert!(!third.contains(&changed.clip.media.path));
         assert_eq!(changed.selected_choice().unwrap().preset_id.as_deref(), Some(lens_presets::GENERIC_180_ID));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn eye_matching_is_a_reversible_clip_edit_without_a_local_colour_transform() {
+        let folder = test_folder("clip-edits-eye-match");
+        let path = folder.join("take.mp4");
+        let mut colour = ColourModel::default();
+        let mut store = ClipEditsStore::in_directory(folder.clone());
+        let (mut session, mut export) = session_for(&path);
+        store.restore(&mut session, &mut export, &mut colour);
+        assert!(session.eye_match.is_none());
+        let matched = EyeMatch::new([1.025, 0.99, 1.01]).unwrap();
+        session.eye_match = Some(matched);
+        store.remember(&session, &export, &colour);
+        assert!(store.has_pending_saves() && store.save());
+
+        // Opening successive clips in a batch must restore only the matching source's gains.
+        let (mut other, mut other_export) = session_for(&folder.join("other.mp4"));
+        store.restore(&mut other, &mut other_export, &mut colour);
+        assert!(other.eye_match.is_none());
+        let (mut again, mut again_export) = session_for(&path);
+        store.restore(&mut again, &mut again_export, &mut colour);
+        assert_eq!(again.eye_match, Some(matched));
+
+        let mut reopened = ClipEditsStore::in_directory(folder.clone());
+        let (mut session, mut export) = session_for(&path);
+        reopened.restore(&mut session, &mut export, &mut colour);
+        assert_eq!(session.eye_match, Some(matched));
+        assert!(reopened.get(&session.clip.media.path).unwrap().settings.colour.is_none());
+        session.eye_match = None;
+        reopened.remember(&session, &export, &colour);
+        assert!(reopened.has_pending_saves() && reopened.save());
+        let file = folder.join(clip_edits_file_name(&session.clip.media.path));
+        let saved: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert!(saved["Settings"].get(EYE_MATCH_GAINS).is_none());
         let _ = std::fs::remove_dir_all(&folder);
     }
 

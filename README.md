@@ -41,6 +41,20 @@ On Windows, use the `.exe` executables. On macOS, the desktop executable is `Dou
 - In **Correction → Stereo alignment**, choose **Inspect matched details…** to see the analyzed frame. Select a detail in either eye and switch between **Before alignment** and **After alignment**. The linked magnifiers show the vertical offset for that detail.
 - In the **Projected** preview, select **Look around**. Drag to turn, scroll to zoom, and double-click to face forward again. On a stereo clip, use **View** to switch eyes. The viewing direction affects only the preview.
 
+### Checking stereo comfort
+
+For stereo VR180 or 360° video, choose **Correction → Check comfort** beside **Analyze alignment**. DoubleFish samples the full recording about twice a second, including footage outside the trim. You can cancel with the same button. The check leaves the picture and export settings unchanged.
+
+Choose **Review** when it finds moments to inspect. Select a time in the list or an amber marker above the timeline to see the frame. **Done** or **Esc** returns to the corrections and hides the markers. Changing the projection or alignment may require another check.
+
+The check looks for vertical offsets, large differences in the position of details between eyes, sudden depth changes, rapid camera movement and roll. Brief changes can fall between samples. Low texture, occlusion and cuts can leave some checks inconclusive. Use a headset to judge the result.
+
+### Matching eye colours
+
+For a stereo video or photo, select **Colour → Match eye colours**. DoubleFish compares shared details in up to seven frames and uses one set of RGB gains for the whole clip to match the right eye's brightness and colour balance to the left. If the samples disagree or there is too little detail, the image stays unchanged.
+
+Use **Hold to compare** in **Projected** to temporarily see the unmatched view. Uncheck **Match eye colours** to remove the correction. The setting travels with clip edits and applies to stereo previews and exports, independently of the colour transform checkboxes. Original and mono views stay unchanged. Matching uses the ungraded image and applies the gains after the selected transform, so check the result when using a strong LUT.
+
 ### Live headset preview
 
 1. Connect the computer and headset to the same local network. Open a stereo VR clip or photo, select **Projected**, expand **Headset preview**, and choose **Start sharing**.

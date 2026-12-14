@@ -47,7 +47,9 @@ pub(crate) fn build(
 
     let lut_path = lut_path.filter(|path| !path.is_empty());
     const STACKED: &str = "[sbs]";
-    let stack_output = if lut_path.is_some() { STACKED } else { OUTPUT_LABEL };
+    let eye_match = settings.projected_eye_match(false);
+    let color_output = if eye_match.is_some() { "[beforematch]" } else { OUTPUT_LABEL };
+    let stack_output = if lut_path.is_some() { STACKED } else { color_output };
 
     let mut graph_parts = vec![if settings.is_single_fisheye {
         format!("{INPUT_LABEL}null{}", eye_input_label(LEFT_NAME))
@@ -87,9 +89,32 @@ pub(crate) fn build(
         let output_color =
             if purpose.preview_max_width_pixels().is_some() { preview_output_color_filter(&settings.color) } else { "" };
         graph_parts.push(format!(
-            "{STACKED}{}{output_color}{OUTPUT_LABEL}",
+            "{STACKED}{}{output_color}{color_output}",
             build_lut_chain(source, lut_path, lut_expects_full_range_code_values, None, None, false)?
         ));
+    }
+
+    if let Some(eye_match) = eye_match {
+        // The two halves are now in viewing order, even after an eye swap. Do the match
+        // in RGB before the encoder arranges or pads the eyes for its selected layout.
+        let [r, g, b] = eye_match.gains();
+        let matrix = if lut_path.is_none() && pixel_format_family::is_y_cb_cr(Some(&source.pixel_format)) {
+            scale_filter_color_matrix::for_conversion_to_rgb(source.color_matrix.as_deref())
+        } else {
+            None
+        };
+        let matrix = matrix.map_or_else(String::new, |matrix| format!("in_color_matrix={matrix}:"));
+        // Keep exactly the ordinary preview's RGB conversion for the reference
+        // eye on both sides of Hold to compare. Preserve full precision in exports.
+        let rgb = if purpose.preview_max_width_pixels().is_some() { "rgb24" } else { "gbrp16le" };
+        graph_parts.push(format!(
+            "{color_output}scale={matrix}flags=bilinear+accurate_rnd+full_chroma_int,format={rgb},split[refin][matchin]"
+        ));
+        graph_parts.push("[refin]crop=iw/2:ih:0:0[refeye]".into());
+        graph_parts.push(format!(
+            "[matchin]crop=iw/2:ih:iw/2:0,lutrgb=r=round(val*{r}):g=round(val*{g}):b=round(val*{b})[matcheye]"
+        ));
+        graph_parts.push(format!("[refeye][matcheye]hstack=inputs=2{OUTPUT_LABEL}"));
     }
 
     Ok(graph_parts.join(";"))

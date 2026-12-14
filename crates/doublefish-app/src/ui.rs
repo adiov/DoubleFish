@@ -18,6 +18,7 @@ use crate::headset::HeadsetPreview;
 mod headset_ui;
 use crate::library::{LENS_FILTERS, MEDIA_FILTERS};
 use crate::session::{AngleField, ColourChoice, EyeFields, PreviewWidthChoice, LENS_MASK_MODES, PROJECTION_MODES};
+use crate::stereo_ui;
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(0x11, 0x19, 0x23);
 pub const PANEL: Color32 = Color32::from_rgb(0x19, 0x25, 0x32);
@@ -92,7 +93,7 @@ impl DoubleFishApp {
     }
 }
 
-fn apply_style(ctx: &egui::Context) {
+pub(crate) fn apply_style(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {
         let visuals = &mut style.visuals;
@@ -140,7 +141,7 @@ fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).color(Color32::from_rgb(0x11, 0x29, 0x23)).strong()).fill(ACCENT))
 }
 
-fn button_label_width(ui: &egui::Ui, text: &str) -> f32 {
+pub(crate) fn button_label_width(ui: &egui::Ui, text: &str) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
     ui.painter().layout_no_wrap(text.to_owned(), font, TEXT).size().x.ceil()
 }
@@ -638,6 +639,9 @@ impl DoubleFishApp {
         let track = session.trim_track();
         let mut position = session.timeline;
 
+        if stereo_ui::reviewing(&self.state) {
+            ui.add_space(stereo_ui::MARKER_HEIGHT);
+        }
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(RichText::new(elapsed).monospace().color(MUTED)).on_hover_text("Elapsed clip time");
@@ -656,6 +660,7 @@ impl DoubleFishApp {
                 if slider.drag_stopped() {
                     self.state.timeline_released();
                 }
+                stereo_ui::timeline_markers(ui, &mut self.state, slider.rect, maximum);
                 // The trim track under the slider.
                 if let Some((start, end)) = track {
                     let rect = slider.rect;
@@ -814,6 +819,9 @@ impl DoubleFishApp {
         });
         ui.add_space(8.0);
         match self.state.tab {
+            EditorTab::Correction if stereo_ui::reviewing(&self.state) => {
+                stereo_ui::review(ui, &mut self.state);
+            }
             EditorTab::Correction => {
                 ScrollArea::vertical().id_salt("correction_tab").auto_shrink([false, false]).show(ui, |ui| self.correction_tab(ui));
             }
@@ -999,6 +1007,7 @@ impl DoubleFishApp {
         if ui.checkbox(&mut self.state.colour.apply_to_export, "Apply to export").changed() {
             self.state.export_notice = None;
         }
+        stereo_ui::eye_colour(ui, &mut self.state);
         if preview {
             self.state.schedule_preview();
         }
@@ -1031,7 +1040,8 @@ impl DoubleFishApp {
         let actions_frame = Frame::new().inner_margin(Margin { top: 8, ..Margin::ZERO });
         egui::Panel::bottom("export_actions").frame(actions_frame).show_separator_line(true).show(ui, |ui| {
             let raw_label = crate::raw_ui::output_colour_label(&self.state);
-            let summary = self.state.colour.export_summary(self.state.session.as_ref().map(|session| &session.clip), raw_label.as_deref());
+            let mut summary = self.state.colour.export_summary(self.state.session.as_ref().map(|session| &session.clip), raw_label.as_deref());
+            summary.push_str(stereo_ui::export_summary(&self.state));
             if Self::export_summary_action(ui, RichText::new(summary), "Change colour…") {
                 self.state.tab = EditorTab::Colour;
             }
@@ -1055,10 +1065,13 @@ impl DoubleFishApp {
                 }
             }
             ui.horizontal(|ui| {
+                if self.state.stereo.matching {
+                    ui.disable();
+                }
                 crate::batch_ui::batch_button(ui, &mut self.state);
                 let label = self.state.queue_action();
                 let button = egui::Button::new(RichText::new(label).color(Color32::from_rgb(0x11, 0x29, 0x23)).strong()).fill(ACCENT);
-                if ui.add_sized([ui.available_width(), 36.0], button).clicked() {
+                if ui.add_sized([ui.available_width(), 36.0], button).on_disabled_hover_text(crate::stereo::MATCH_PENDING).clicked() {
                     self.state.queue_export();
                 }
             });

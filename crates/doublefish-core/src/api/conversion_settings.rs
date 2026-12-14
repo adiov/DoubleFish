@@ -6,6 +6,7 @@ use super::{
     TrimRange, ViewerEye,
 };
 use crate::calibration::camera_attitude::{self, Orientation};
+use crate::color::eye_match::EyeMatch;
 use crate::support::{dotnet_path, dotnet_text};
 use crate::TimeSpan;
 
@@ -61,6 +62,9 @@ pub struct ConversionSettings {
     /// lens mask work on the finished colours); preview and export of one mode always agree.
     pub color: ColorTransform,
 
+    /// Optional per-clip RGB gains on the projected viewer's right eye. Independent of the LUT.
+    pub eye_match: Option<EyeMatch>,
+
     /// The settings used to develop a Cinema RAW Light source. `None` uses the default
     /// development settings for CRM and leaves ordinary video alone.
     pub raw_development: Option<RawDevelopmentSettings>,
@@ -115,6 +119,7 @@ impl Default for ConversionSettings {
             recorded_equirectangular_orientation: None,
             output_eye_size_pixels: 0,
             color: ColorTransform::none(),
+            eye_match: None,
             raw_development: None,
             stabilization: None,
             trim: TrimRange::WHOLE_CLIP,
@@ -173,6 +178,12 @@ impl ConversionSettings {
     /// Height of the output frame: one eye square.
     pub fn output_height_pixels(&self) -> i32 {
         self.output_eye_size_pixels
+    }
+
+    /// There is no second eye to correct in a single-fisheye or mono projection.
+    /// A balanced pair should keep its usual path, including any direct YUV conversion.
+    pub fn projected_eye_match(&self, mono: bool) -> Option<EyeMatch> {
+        self.eye_match.filter(|correction| !self.is_single_fisheye && !mono && correction.gains() != [1.0; 3])
     }
 
     /// Builds starting settings for a clip from a lens preset: the preset's circles scaled to the

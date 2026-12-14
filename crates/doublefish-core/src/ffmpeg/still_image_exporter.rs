@@ -73,7 +73,11 @@ impl StillImageExportRequest {
     }
 
     pub(crate) fn frame_settings(&self) -> ConversionSettings {
-        ConversionSettings { trim: TrimRange::WHOLE_CLIP, ..self.settings.clone() }
+        ConversionSettings {
+            trim: TrimRange::WHOLE_CLIP,
+            eye_match: self.settings.projected_eye_match(self.is_monoscopic()),
+            ..self.settings.clone()
+        }
     }
 
     pub(crate) fn is_theater(&self) -> bool {
@@ -243,7 +247,7 @@ pub fn render_theater_preview_rgb(
     api::Error::throw_if_any_error(&frame_settings.validate(Some(source)))?;
     let eye_width =
         frame_settings.output_eye_size_pixels.min(if layout == StillImageLayout::MonoTheater { max_width } else { max_width / 2 });
-    let (width, height, rows) = theater_still_renderer::render(
+    let (width, height, mut rows) = theater_still_renderer::render(
         &ffmpeg_installation::locate()?,
         source,
         &frame_settings,
@@ -254,6 +258,9 @@ pub fn render_theater_preview_rgb(
     )?;
     if rows.is_empty() {
         return Err(ffmpeg_errors::failed("The source image did not contain a decodable frame.", 0, ""));
+    }
+    if let Some(correction) = settings.projected_eye_match(layout == StillImageLayout::MonoTheater) {
+        correction.apply_stereo_rgb24(&mut rows, width as usize);
     }
 
     Ok((width, height, rows))

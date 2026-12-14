@@ -43,10 +43,7 @@ pub fn parallax_section(ui: &mut egui::Ui, state: &mut AppState) {
 
     ui.add_space(12.0);
     heading(ui, "Stereo alignment");
-    let analyze = ui
-        .add_enabled(can_analyze && !analyzing, egui::Button::new("Analyze alignment"))
-        .on_hover_text("Find corresponding details in both eyes of the clip")
-        .clicked();
+    let analyze = crate::stereo_ui::alignment_actions(ui, state, can_analyze && !analyzing);
     status_line(ui, &state.corrections.parallax_status);
     if can_analyze && !analyzing && state.corrections.automatic_parallax.is_some() {
         if ui.button("Inspect matched details…").clicked() {

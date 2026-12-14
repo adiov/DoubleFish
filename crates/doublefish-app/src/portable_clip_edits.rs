@@ -438,6 +438,18 @@ mod tests {
         assert_eq!(check(&|document| document.version = 3), "This version of DoubleFish cannot read the clip edits format.");
         assert_eq!(check(&|document| document.version = 2), "The stabilization bundle does not match the clip edits format.");
         let invalid = "The clip edits file has invalid settings.";
+        let mut matched = document.clone();
+        let gains = doublefish_core::color::eye_match::EyeMatch::new([0.98, 1.02, 1.01]).unwrap();
+        matched.settings.as_mut().unwrap().eye_match = Some(gains);
+        let mut json = matched.to_json();
+        let restored = PortableClipEdits::from_json(&json.to_string()).unwrap();
+        assert_eq!(restored, matched);
+        assert_eq!(restored.validate(&session.clip), Ok(()));
+        for bad in [serde_json::json!([1.0, 1.0]), serde_json::json!([1.0, -1.0, 1.0])] {
+            json["Settings"]["EyeMatchGains"] = bad;
+            let broken = PortableClipEdits::from_json(&json.to_string()).unwrap();
+            assert_eq!(broken.validate(&session.clip).unwrap_err(), invalid);
+        }
         assert_eq!(check(&|document| document.source.sha256 = "short".into()), invalid);
         assert_eq!(check(&|document| document.settings = None), invalid);
         assert_eq!(check(&|document| document.settings.as_mut().unwrap().playhead_seconds = -1.0), invalid);

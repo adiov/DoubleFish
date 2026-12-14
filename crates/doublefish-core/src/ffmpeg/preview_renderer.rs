@@ -634,11 +634,12 @@ fn render_frame_with_tools(
     if let Some(preview) = &theater {
         settings_without_trim = preview.prepare(source, &settings_without_trim)?;
     }
+    settings_without_trim.eye_match = settings.projected_eye_match(theater.is_some_and(|view| view.mono()));
     crate::api::Error::throw_if_any_error(&settings_without_trim.validate(Some(source)))?;
 
     if settings_without_trim.projection == ProjectionMode::Precise {
         let frame_time = if is_cinema_raw(source) { time } else { clamp_to_last_frame(source, time) };
-        let (width, height, rows) = precise_preview::render(
+        let (width, height, mut rows) = precise_preview::render(
             tools,
             source,
             &settings_without_trim,
@@ -652,6 +653,9 @@ fn render_frame_with_tools(
         if rows.is_empty() {
             return Err(create_no_frame_exception(&source.path, time));
         }
+        if let Some(correction) = settings_without_trim.eye_match {
+            correction.apply_stereo_rgb24(&mut rows, width as usize);
+        }
         return Ok(PreviewFrame::Rgb24 { width, height, rows });
     }
 
@@ -664,9 +668,9 @@ fn render_frame_with_tools(
         lut_provider::expects_full_range_code_values(&settings_without_trim.color),
     )?;
 
-    // After a LUT the graph ends in RGB, and so it does for a clip that
-    // is not stored as YCbCr.
-    let graph_output_is_y_cb_cr = lut_path.is_none() && pixel_format_family::is_y_cb_cr(Some(&source.pixel_format));
+    // Both the LUT and matching the eyes convert the Fast graph's output to RGB.
+    let graph_output_is_y_cb_cr = settings_without_trim.eye_match.is_none()
+        && lut_path.is_none() && pixel_format_family::is_y_cb_cr(Some(&source.pixel_format));
     render_graph_frame(tools, source, time, &filter_graph, cancellation_token, graph_output_is_y_cb_cr).map(PreviewFrame::Png)
 }
 

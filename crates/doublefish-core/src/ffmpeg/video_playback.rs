@@ -46,7 +46,7 @@ use crate::api::{
     ColorTransform, ConversionSettings, FactoryLensModel, MediaInfo, ProjectionMode, Rotation, TheaterCrop,
     TrimRange, VideoOutputLayout,
 };
-use crate::color::lut_provider;
+use crate::color::{eye_match::EyeMatch, lut_provider};
 use crate::projection::filter_graph_builder;
 use crate::projection::filter_graph_purpose::FilterGraphPurpose;
 use crate::projection::pixel_format_family;
@@ -103,6 +103,8 @@ struct DeviceSession {
 pub struct VideoPlayback {
     width: i32,
     height: i32,
+    /// Applied once at the public frame boundary, including after a device fallback.
+    eye_match: Option<EyeMatch>,
     first_frame_index: i64,
     cancellation_token: CancellationToken,
     frame_count: Option<i64>,
@@ -196,6 +198,7 @@ impl VideoPlayback {
         Ok(VideoPlayback {
             width,
             height,
+            eye_match: None,
             first_frame_index: window.first_frame_index,
             cancellation_token: cancellation_token.clone(),
             frame_count,
@@ -227,6 +230,7 @@ impl VideoPlayback {
         VideoPlayback {
             width,
             height,
+            eye_match: None,
             first_frame_index: window.first_frame_index,
             cancellation_token: cancellation_token.clone(),
             frame_count: None,
@@ -343,7 +347,13 @@ impl VideoPlayback {
 
         // `Task.Run(..., cancellationToken)` does not start its work under a cancelled token.
         throw_if_cancellation_requested(&self.cancellation_token)?;
-        self.read_next_frame_core(pixels)
+        let ready = self.read_next_frame_core(pixels)?;
+        if ready && !pixels.is_empty() {
+            if let Some(correction) = self.eye_match {
+                correction.apply_stereo_rgb24(pixels, self.width as usize);
+            }
+        }
+        Ok(ready)
     }
 
     fn read_next_frame_core(&mut self, pixels: &mut [u8]) -> Result<bool> {
@@ -574,7 +584,13 @@ fn open(
 
     // `Task.Run(..., cancellationToken)` does not start its work under a cancelled token.
     throw_if_cancellation_requested(cancellation_token)?;
-    open_core(source, settings, range, max_width_pixels, theater, source_lens, source_color, view, cancellation_token)
+    let mut playback = open_core(source, settings, range, max_width_pixels, theater, source_lens, source_color, view, cancellation_token)?;
+    // Theater forces Precise even if the user's VR projection is Fast. A Fast VR graph
+    // already matched the right eye before handing RGB rows to this session.
+    if let Some(settings) = settings.filter(|s| theater.is_some() || s.projection == ProjectionMode::Precise) {
+        playback.eye_match = settings.projected_eye_match(theater.is_some_and(|view| view.mono()));
+    }
+    Ok(playback)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -698,7 +714,8 @@ fn open_core(
 
     if settings.projection == ProjectionMode::Fast {
         let graph = filter_graph_builder::build(source, &settings, purpose, lut_path.as_deref(), lut_expects_full)?;
-        let graph_output_is_y_cb_cr = lut_path.is_none() && pixel_format_family::is_y_cb_cr(Some(&source.pixel_format));
+        let graph_output_is_y_cb_cr = settings.projected_eye_match(mono).is_none()
+            && lut_path.is_none() && pixel_format_family::is_y_cb_cr(Some(&source.pixel_format));
         let rgb_graph =
             preview_command_builder::build_converted_rgb_graph(&graph, source.color_matrix.as_deref(), graph_output_is_y_cb_cr)?;
         return open_rgb(

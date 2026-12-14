@@ -70,6 +70,7 @@ use crate::api::{
     FFmpegToolPaths, LensMaskMode, MediaInfo, ProjectionMode, RateControlMode, Rational, RawColorSpace, RawDevelopmentSettings, RawGamma,
     RawWhiteBalanceMode, Rotation, StabilizationPath, TheaterCrop, TheaterDisplayMode, VideoCodec, VideoOutputLayout,
 };
+use crate::color::eye_match::EyeMatch;
 use crate::color::lut_provider;
 use crate::gpu::GpuUse;
 use crate::color::r5c_mp4_rgb_converter::R5CMp4RgbConverter;
@@ -155,11 +156,7 @@ pub(crate) fn run(
         Some(raw_development) => cinema_raw_development_session::get_developed_media_info(source, raw_development),
     };
     let raw444_packing = get_raw444_packing(&encoding_source, request, raw_development.as_ref());
-    let format = if image_sequence || raw_development.is_some() {
-        PreciseFrameFormat::Rgb
-    } else {
-        PreciseFrameFormat::for_export(source, &settings.color)
-    };
+    let eye_match = settings.projected_eye_match(request.layout.is_mono());
     let mut decode_eye_size = settings.output_eye_size_pixels;
     let mut theater: Option<TheaterGeometry> = None;
     if request.layout.is_theater() {
@@ -307,6 +304,13 @@ pub(crate) fn run(
     };
     let prepacked420 = wants_prepacked420 && mp4_converter.is_some();
     let mp4_packing: Option<Packing444> = get_mp4_packing(source, request, mp4_converter.as_ref())?;
+    // The camera converter already supplies RGB and performs its own final YUV conversion.
+    // For ordinary decoded clips, request the full 16-bit RGB path only when needed.
+    let format = if image_sequence || raw_development.is_some() || (eye_match.is_some() && mp4_converter.is_none()) {
+        PreciseFrameFormat::Rgb
+    } else {
+        PreciseFrameFormat::for_export(source, &settings.color)
+    };
     // The R5 C RGB DPX writer samples the fully developed 8K picture at these presets.
     let full_size_raw_dpx = exact_dpx
         && raw_development.is_some()
@@ -561,6 +565,9 @@ pub(crate) fn run(
                     output_bytes,
                     &mut |input: &[u8], output: &mut [u8]| {
                         projection.render(input, &mut projected_rgb, source_frame)?;
+                        if let Some(correction) = eye_match {
+                            correction.apply_stereo_rgb24(&mut projected_rgb, width as usize);
+                        }
                         source_frame = source_frame.wrapping_add(1);
                         // The projection has already selected the rows the encoder takes.
                         yuv_code::from_packed_rgb24_to_limited_420(&projected_rgb, output, width, height, step_cancellation_token, false)?;
@@ -586,7 +593,7 @@ pub(crate) fn run(
                     step_cancellation_token,
                     window.first_frame_index,
                     frame_count,
-                    mp4_packing,
+                    mp4_packing.filter(|_| eye_match.is_none()),
                     verified_uhd_hevc_corrected_theater || verified_theater_editing,
                 )?;
                 let use_device = theater.is_none()
@@ -606,7 +613,9 @@ pub(crate) fn run(
                 })?;
                 let mut render: Box<RawFrameTransform<'_>> = match &mp4_converter {
                     None => Box::new(|input: &[u8], output: &mut [u8]| {
-                        Ok(exact_resampler.resample(input, output, as_dpx_projector(&mut projector))?)
+                        exact_resampler.resample(input, output, as_dpx_projector(&mut projector))?;
+                        match_planar_eyes(eye_match, output, output_width);
+                        Ok(())
                     }),
                     Some(converter) => {
                         let mut converted = vec![0_u8; converter.destination_frame_bytes()];
@@ -625,6 +634,7 @@ pub(crate) fn run(
                                 }
 
                                 exact_resampler.resample(&converted, &mut projected, as_dpx_projector(&mut projector))?;
+                                match_planar_eyes(eye_match, &mut projected, output_width);
                                 yuv_code::from_planar_rgb_to_limited_420(
                                     &projected,
                                     output,
@@ -644,6 +654,14 @@ pub(crate) fn run(
                             Box::new(move |input: &[u8], output: &mut [u8]| {
                                 converter.convert(input, &mut converted)?;
                                 exact_resampler.resample(&converted, output, as_dpx_projector(&mut projector))?;
+                                match_planar_eyes(eye_match, output, output_width);
+                                // Matching needs the RGB projection before the usual fused 4:4:4 packing.
+                                if let Some(packing) = mp4_packing.filter(|_| eye_match.is_some()) {
+                                    yuv_code::from_planar_rgb_to_444(
+                                        output, output_width, output_height, packing.matrix_coefficients(),
+                                        packing.full_range(), step_cancellation_token, false,
+                                    )?;
+                                }
                                 if let Some(yuv) = &yuv {
                                     yuv_code::from_planar_rgb_in_place(output, output_width, output_height, yuv)?;
                                 }
@@ -653,7 +671,11 @@ pub(crate) fn run(
                         }
                     }
                 };
-                let mut transform = |input: &[u8], output: &mut [u8]| prepare_encoder_input(&mut *render, prequantized_rgb10, input, output);
+                let mut transform = |input: &[u8], output: &mut [u8]| {
+                    render(input, output)?;
+                    if prequantized_rgb10 { truncate_dpx_rgb_to_10_bits(output); }
+                    Ok(())
+                };
                 return raw_frame_pipeline::run(
                     &tools.ffmpeg_path,
                     |target| match &mp4_converter {
@@ -696,7 +718,10 @@ pub(crate) fn run(
                 }
                 None => Box::new(move |input: &[u8], output: &mut [u8]| Ok(resampler.resample(input, output)?)),
             };
-            let mut transform = |input: &[u8], output: &mut [u8]| prepare_encoder_input(&mut *render, prequantized_rgb10, input, output);
+            let mut transform = |input: &[u8], output: &mut [u8]| {
+                render(input, output)?;
+                finish_planar_frame(output, settings.output_width_pixels(), eye_match, prequantized_rgb10)
+            };
             raw_frame_pipeline::run(
                 &tools.ffmpeg_path,
                 |target| build_decoder_arguments(target),
@@ -1180,6 +1205,7 @@ fn run_raw_frames(
     device: &ExportDevice,
 ) -> Result<RawFramePipelineResult> {
     let settings = &request.settings;
+    let eye_match = settings.projected_eye_match(request.layout.is_mono());
     let mut next_frame = window.first_frame_index;
     let last_frame_exclusive = next_frame + get_raw_frame_count(source, window);
 
@@ -1251,7 +1277,10 @@ fn run_raw_frames(
             r5c_mp4_source_preview::pack_rgb24(input, source_rgb, width, height, cancellation_token)?;
             Ok(rgb24_preview_sampler::resample(source_rgb, width, height, samples, output_width, projected, cancellation_token, true)?)
         };
-        let pack = |projected: &[u8], output: &mut [u8]| -> Result<()> {
+        let pack = |projected: &mut [u8], output: &mut [u8]| -> Result<()> {
+            if let Some(correction) = eye_match {
+                correction.apply_stereo_rgb24(projected, output_width as usize);
+            }
             if limited_range {
                 yuv_code::from_packed_rgb24_to_limited_420(projected, output, output_width, output_height, cancellation_token, false)?;
             } else {
@@ -1286,7 +1315,7 @@ fn run_raw_frames(
                         viewing_projector = None;
                         project_cpu(fallback_input.as_deref().expect("development filled the fallback frame"), &samples, &mut projected)?;
                     }
-                    pack(&projected, output)
+                    pack(&mut projected, output)
                 }, progress, cancellation_token);
         }
 
@@ -1296,7 +1325,7 @@ fn run_raw_frames(
                 let (samples, _) = map_for(source_frame)?;
                 project_cpu(input, &samples, &mut projected)?;
                 source_frame += 1;
-                pack(&projected, output)
+                pack(&mut projected, output)
             },
             progress,
             cancellation_token,
@@ -1351,25 +1380,21 @@ fn run_raw_frames(
                         exact_resampler.borrow_mut().try_resample_resident(source, output, &mut **projector.borrow_mut()).unwrap_or(false)
                     },
                     &mut |input, output| Ok(exact_resampler.borrow_mut().resample(input, output, Some(&mut **projector.borrow_mut()))?),
-                    |output| {
-                        if prequantized_rgb10 { truncate_dpx_rgb_to_10_bits(output); }
-                        Ok(())
-                    },
+                    |output| finish_planar_frame(output, settings.output_width_pixels(), eye_match, prequantized_rgb10),
                     device, progress, cancellation_token,
                 );
             }
         }
-        let mut exact_transform = |input: &[u8], output: &mut [u8]| -> Result<()> {
-            Ok(exact_resampler.resample(input, output, as_dpx_projector(&mut exact_projector))?)
-        };
-
         return raw_frame_pipeline::run_from_source(
             ffmpeg_path,
             encoder_arguments,
             source_frame_bytes,
             output_frame_bytes,
             read_frame,
-            &mut |input: &[u8], output: &mut [u8]| prepare_encoder_input(&mut exact_transform, prequantized_rgb10, input, output),
+            &mut |input, output| {
+                exact_resampler.resample(input, output, as_dpx_projector(&mut exact_projector))?;
+                finish_planar_frame(output, settings.output_width_pixels(), eye_match, prequantized_rgb10)
+            },
             progress,
             cancellation_token,
         );
@@ -1448,6 +1473,17 @@ fn run_raw_frames(
             }
             _ => None,
         };
+    // The hardware sink and the 4:4:4 pipe can ordinarily fuse projection with packing.
+    // With eye matching, keep their RGB projector but pack only after correcting the RGB.
+    if eye_match.is_some() && (sink.is_some() || raw444_packing.is_some()) {
+        device_project_yuv = None;
+        let mut project = transform;
+        transform = Box::new(move |input, output| {
+            project(input, output)?;
+            match_planar_eyes(eye_match, output, output_width);
+            Ok(())
+        });
+    }
     if let Some(sink) = sink {
         let (result, finished_sink) = precise_nvenc_export::run(
             sink,
@@ -1514,10 +1550,7 @@ fn run_raw_frames(
                 None => shared_projector.as_ref().is_some_and(|projector| projector.borrow_mut().try_project_resident(source, output)),
             },
             &mut *transform,
-            |output| {
-                if prequantized_rgb10 { truncate_dpx_rgb_to_10_bits(output); }
-                Ok(())
-            },
+            |output| finish_planar_frame(output, output_width, eye_match, prequantized_rgb10),
             device, progress, cancellation_token,
         );
     }
@@ -1528,7 +1561,11 @@ fn run_raw_frames(
         source_frame_bytes,
         output_frame_bytes,
         read_frame,
-        &mut |input: &[u8], output: &mut [u8]| prepare_encoder_input(&mut *transform, prequantized_rgb10, input, output),
+        &mut |input, output| {
+            transform(input, output)?;
+            // A packed frame was corrected inside the transform, before YUV conversion.
+            finish_planar_frame(output, output_width, eye_match.filter(|_| raw444_packing.is_none()), prequantized_rgb10)
+        },
         progress,
         cancellation_token,
     )
@@ -1686,15 +1723,29 @@ fn as_dpx_projector(projector: &mut Option<Box<dyn Rgb16DpxProjector>>) -> Optio
     }
 }
 
-/// `PrepareEncoderInput(render, prequantizedRgb10)` applied to one frame: the render, then the
-/// reduction to ten bits when the DPX writer takes its words as they are.
-fn prepare_encoder_input(
-    render: &mut RawFrameTransform<'_>,
-    prequantized_rgb10: bool,
-    input: &[u8],
-    output: &mut [u8],
-) -> Result<()> {
-    render(input, output)?;
+/// Apply clip-wide gains to the right half of each projected G, B, R plane, before
+/// padding, 360 stacking, YUV conversion or DPX reduction. The slice may be unaligned.
+fn match_planar_eyes(correction: Option<EyeMatch>, pixels: &mut [u8], width: i32) {
+    use rayon::prelude::*;
+    let Some(correction) = correction else { return };
+    let [red, green, blue] = correction.gains();
+    let gains = [green, blue, red];
+    let row_bytes = width as usize * 2;
+    let height = pixels.len() / (3 * row_bytes);
+    debug_assert_eq!(pixels.len(), 3 * row_bytes * height);
+    pixels.par_chunks_exact_mut(row_bytes).enumerate().with_min_len(8).for_each(|(y, row)| {
+        let gain = gains[y / height];
+        for sample in row[row_bytes / 2..].chunks_exact_mut(2) {
+            let before = u16::from_le_bytes([sample[0], sample[1]]);
+            let after = (f32::from(before) * gain + 0.5) as u16;
+            sample.copy_from_slice(&after.to_le_bytes());
+        }
+    });
+}
+
+/// Finish the RGB projection before any reduction to the DPX writer's ten-bit words.
+fn finish_planar_frame(output: &mut [u8], width: i32, eye_match: Option<EyeMatch>, prequantized_rgb10: bool) -> Result<()> {
+    match_planar_eyes(eye_match, output, width);
     if prequantized_rgb10 {
         truncate_dpx_rgb_to_10_bits(output);
     }
@@ -1775,6 +1826,25 @@ mod tests {
     use super::*;
     use crate::api::EncoderOptions;
     use crate::calibration::{calibrated_settings, factory_lens_defaults};
+
+    #[test]
+    fn eye_match_preserves_left_eye_and_corrects_right_in_gbr_order_before_quantization() {
+        let correction = EyeMatch::new([1.25, 1.0, 0.875]).unwrap();
+        let settings = ConversionSettings { eye_match: Some(correction), ..Default::default() };
+        assert_eq!(settings.projected_eye_match(true), None);
+        assert_eq!(ConversionSettings { is_single_fisheye: true, ..settings.clone() }.projected_eye_match(false), None);
+        assert_eq!(ConversionSettings { eye_match: EyeMatch::new([1.0; 3]), ..settings.clone() }.projected_eye_match(false), None);
+
+        let mut pixels = [0_u16, 60000, 0, 60000, 40, 100, 40, 100].repeat(3)
+            .into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        match_planar_eyes(settings.projected_eye_match(false), &mut pixels, 4);
+        let values = pixels.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>();
+        assert_eq!(values, [
+            0, 60000, 0, 60000, 40, 100, 40, 100,
+            0, 60000, 0, 52500, 40, 100, 35, 88,
+            0, 60000, 0, 65535, 40, 100, 50, 125,
+        ]);
+    }
 
     #[test]
     fn precise_mono_retains_every_sample_of_the_selected_eye() {

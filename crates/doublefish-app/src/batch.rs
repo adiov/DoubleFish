@@ -270,6 +270,10 @@ impl BatchState {
 
 /// `ExportMultiple`, up to the clip picker.
 pub fn export_multiple(state: &mut AppState) {
+    if state.stereo.matching {
+        state.export_notice = Some(crate::stereo::MATCH_PENDING.into());
+        return;
+    }
     if state.batch.is_preparing() || state.batch.picker.is_some() || state.closing {
         return;
     }

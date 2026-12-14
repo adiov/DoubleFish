@@ -58,6 +58,64 @@ fn render_frame(clip: &MediaInfo, settings: &ConversionSettings, max_width_pixel
 }
 
 #[test]
+fn eye_matching_agrees_between_preview_and_ten_bit_video_in_both_projections() {
+    use crate::api::{AudioMode, EncoderOptions, ExportRequest, VideoCodec, VideoOutputLayout};
+    use crate::color::eye_match::EyeMatch;
+    use crate::ffmpeg::exporter;
+
+    if ffmpeg_test_support::skip_because_ffmpeg_is_missing("eye_matching_agrees_between_preview_and_ten_bit_video_in_both_projections") {
+        return;
+    }
+    let scratch = ScratchFolder::new("EyeMatching");
+    let clip = flat_clips::create(&scratch, "grey", 502, 512, 512, Some("tv"), Some("bt709"));
+    let lut = scratch.path_text_of("identity.cube");
+    std::fs::write(&lut, flat_clips::identity_cube_text()).unwrap();
+
+    // Both eyes start at 127.5. Verify the reference remains grey and only the viewer's
+    // right eye is adjusted, after eye swap and before packing for 180 or 360 degrees.
+    for (projection, layout, swap_eyes, use_lut) in [
+        (ProjectionMode::Fast, VideoOutputLayout::Stereo180, true, false),
+        (ProjectionMode::Fast, VideoOutputLayout::Stereo360, false, true),
+        (ProjectionMode::Precise, VideoOutputLayout::Stereo360, true, false),
+        (ProjectionMode::Precise, VideoOutputLayout::Stereo180, false, true),
+    ] {
+        let settings = ConversionSettings {
+            projection,
+            swap_eyes,
+            color: if use_lut { ColorTransform::from_cube_lut(&lut).unwrap() } else { ColorTransform::none() },
+            eye_match: EyeMatch::new([1.25, 1.0, 0.875]),
+            ..precise_settings(&clip, 256)
+        };
+        let preview = decode_png(&scratch, &render_frame(&clip, &settings, 512));
+        let name = format!("{projection:?}-{layout:?}");
+        let path = scratch.path_text_of(&format!("{name}.mp4"));
+        let raw = scratch.path_text_of(&format!("{name}.rgb"));
+        let encoder = EncoderOptions {
+            codec: VideoCodec::H264, bit_depth: 10, quality: 0, audio: AudioMode::None, ..Default::default()
+        };
+        let request = ExportRequest { layout, ..ExportRequest::new(&clip.path, &path, settings, encoder) };
+        exporter::run(&request, None, &CancellationToken::none()).unwrap();
+        assert_eq!(ffmpeg_test_support::probe_stream_fields(&path, "v:0", "pix_fmt")["pix_fmt"], "yuv420p10le");
+        ffmpeg_for_geometry_tests::run(&["-i", &path, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", &raw]);
+        let video = std::fs::read(raw).unwrap();
+        for (x, expected) in [(128, (128, 128, 128)), (384, (159, 128, 112))] {
+            let shown = pixel_at(&preview, 512, x, 128);
+            let encoded = if layout == VideoOutputLayout::Stereo360 {
+                pixel_at(&video, 512, 256, x)
+            } else {
+                pixel_at(&video, 512, x, 128)
+            };
+            for value in [shown, encoded] {
+                assert!(
+                    (value.0 - expected.0).abs() <= 3 && (value.1 - expected.1).abs() <= 3 && (value.2 - expected.2).abs() <= 3,
+                    "{name} at {x}: expected {expected:?}, preview {shown:?}, export {encoded:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn preview_with_a_neutral_lut_shows_a_saturated_colour_unchanged() {
     if ffmpeg_test_support::skip_because_ffmpeg_is_missing("preview_with_a_neutral_lut_shows_a_saturated_colour_unchanged") {
         return;

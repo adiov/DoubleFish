@@ -629,7 +629,12 @@ impl CinemaRawPlayback {
         // Task.Run(..., cancellationToken): a cancelled token never starts the render.
         let mut buffers = std::mem::take(&mut self.buffers);
         let outcome = throw_if_cancellation_requested(cancellation_token).and_then(|()| {
-            self.render_frame(time, destination, &mut buffers, predict_next_frame, cancellation_token, end_frame_exclusive)
+            self.render_frame(time, destination, &mut buffers, predict_next_frame, cancellation_token, end_frame_exclusive)?;
+            // Both the paused and streaming RAW renderers finish here, including GPU frames.
+            if let Some(correction) = self.settings.projected_eye_match(self.fisheye || self.mono_theater) {
+                correction.apply_stereo_rgb24(destination, self.width as usize);
+            }
+            Ok(())
         });
         self.buffers = buffers;
         match outcome {

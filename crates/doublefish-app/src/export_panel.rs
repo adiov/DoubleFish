@@ -589,7 +589,12 @@ impl ExportPanelState {
             }
         }
         self.refresh_preset();
-        PanelEffects { video_projection_changed: layout.is_theater() || previous.is_theater(), ..PanelEffects::default() }
+        // Moving between mono and stereo also changes whether to render the matched right eye.
+        let mono = |value| matches!(value, VideoOutputLayout::Mono180 | VideoOutputLayout::Mono360 | VideoOutputLayout::MonoTheater);
+        PanelEffects {
+            video_projection_changed: layout.is_theater() || previous.is_theater() || mono(previous) != mono(layout),
+            ..PanelEffects::default()
+        }
     }
 
     /// `VideoTheaterCropChanged`.

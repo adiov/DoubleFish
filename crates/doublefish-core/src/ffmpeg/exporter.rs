@@ -144,9 +144,19 @@ fn run_on_thread_pool(
     }
 
     let lut_path = lut_provider::get_lut_path(&request.settings.color)?;
+    // The Fast graph projects both eyes and crops to mono afterwards. Keep the
+    // reference eye on its original path without an unnecessary RGB round trip.
+    let mut mono_settings;
+    let settings = if request.layout.is_mono() && request.settings.eye_match.is_some() {
+        mono_settings = request.settings.clone();
+        mono_settings.eye_match = None;
+        &mono_settings
+    } else {
+        &request.settings
+    };
     let geometry_filter_graph = filter_graph_builder::build(
         &source,
-        &request.settings,
+        settings,
         FilterGraphPurpose::EXPORT,
         lut_path.as_deref(),
         lut_provider::expects_full_range_code_values(&request.settings.color),

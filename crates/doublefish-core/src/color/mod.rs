@@ -8,6 +8,7 @@
 //! `Cuda*` class are marked `// GPU seam: doublefish-gpu`.
 
 pub(crate) mod numeric;
+pub mod eye_match;
 
 // Colour mathematics without dependencies.
 pub(crate) mod bradford_adaptation;

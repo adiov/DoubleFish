@@ -297,6 +297,8 @@ impl PreviewWidthChoice {
 /// What the preview shows, apart from the clip's own edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PreviewView {
+    /// Momentary comparison in the Colour tab. Never used when building an export.
+    pub bypass_eye_match: bool,
     pub show_source: bool,
     pub width: PreviewWidthChoice,
     /// Packed stereo render width while a headset is watching.
@@ -309,6 +311,7 @@ pub struct PreviewView {
 impl Default for PreviewView {
     fn default() -> Self {
         PreviewView {
+            bypass_eye_match: false,
             show_source: false,
             width: PreviewWidthChoice::Px1000,
             headset_width: None,
@@ -333,6 +336,8 @@ pub struct ClipSession {
     theater_lens_mask: LensMaskMode,
     theater_mask_selected: bool,
     pub swap_eyes: bool,
+    /// A fixed match for this recording, independent of the display LUT.
+    pub eye_match: Option<doublefish_core::color::eye_match::EyeMatch>,
     pub auto_tilt: bool,
     pub auto_roll: bool,
     pub horizon: [AngleField; 3],
@@ -374,6 +379,7 @@ impl ClipSession {
             theater_lens_mask: LensMaskMode::Automatic,
             theater_mask_selected: false,
             swap_eyes: false,
+            eye_match: None,
             auto_tilt: false,
             auto_roll: false,
             horizon: [AngleField::new("Pan °"), AngleField::new("Tilt °"), AngleField::new("Roll °")],
@@ -409,6 +415,14 @@ impl ClipSession {
 
     pub fn is_single_fisheye(&self) -> bool {
         self.defaults.as_ref().is_some_and(|defaults| defaults.is_single_fisheye)
+    }
+
+    pub fn stereo_output(&self, export: &ExportPanelState) -> bool {
+        self.defaults.as_ref().is_some_and(|s| !s.is_single_fisheye) && if self.clip.media.is_still_image {
+            matches!(export.still_format, StillFormat::Stereo180 | StillFormat::Extended360 | StillFormat::Theater)
+        } else {
+            matches!(export.video_layout, VideoOutputLayout::Stereo180 | VideoOutputLayout::Stereo360 | VideoOutputLayout::StereoTheater)
+        }
     }
 
     /// `CalibrationChanged`.
@@ -856,6 +870,11 @@ impl ClipSession {
                 .map_or(defaults.output_eye_size_pixels, |width| width / 2)
         };
         settings.color = color;
+        if self.stereo_output(export) && (for_export || !(view.show_source || view.picking_raw_white || view.bypass_eye_match)) {
+            settings.eye_match = self.eye_match;
+        } else {
+            settings.eye_match = None;
+        }
         settings.raw_development = self.read_raw_development(for_export)?;
         if let (true, Some(message)) = (for_export, self.stabilization_pending) {
             return Err(message.to_owned());
