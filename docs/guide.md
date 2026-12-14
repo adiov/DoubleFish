@@ -16,13 +16,15 @@
 
 ## Getting started
 
-Open a recording with **Open file…**, drag it into the window or open a folder to browse several clips.
+Open a recording with **Open file…**, drag it into the window or open a folder to browse several clips. To follow along with the screenshots, try the **RF-S3.9mm Original Clip** from [Canon’s sample page](https://app.ssw.imaging-saas.canon/app/en/vru.html).
 
 Switch between **Original** to see the image as recorded and **Projected** to see how it will look after conversion.
 
 In the projected preview, select **Look around** to explore the scene. Drag to turn, scroll to zoom and double-click to face forward again. On a stereo clip, use **View** to switch eyes. Looking around only changes the preview.
 
 Use **Set in** and **Set out** below the timeline to select the part of a recording you want to export. **Clear trim** restores the full recording.
+
+![A beach in the projected preview, with Look around and View highlighted above the image and Set in and Set out below the timeline.](media/preview-and-trim.png)
 
 ## Lens calibration
 
@@ -49,11 +51,17 @@ Choose **Correction → Analyze alignment** to find corresponding details in bot
 
 Once the analysis finishes, select **Inspect matched details…**. Click a detail in either eye and switch between **Before alignment** and **After alignment**. The linked magnifiers show how closely the two views line up vertically.
 
+![Stereo alignment inspector with the same rock selected in both eyes. The comparison buttons and vertical separation readings are highlighted.](media/stereo-alignment.png)
+
+*For the rock selected here, alignment reduced the vertical separation from 0.36° to 0.12°.*
+
 You can turn **Apply alignment** off to compare the result with the original calibration.
 
 ## Checking stereo comfort
 
 Choose **Correction → Check comfort** to scan a stereo VR180 or 360° recording for potential viewing problems. The check leaves the picture and export settings unchanged.
+
+![Check comfort sits beside Analyze alignment in the Correction tab.](media/comfort-check.png)
 
 The check looks for vertical misalignment, excessive differences between the two views, abrupt changes in depth, rapid camera movement and roll.
 
@@ -90,7 +98,9 @@ DoubleFish includes its own RAW colour model. If you have compatible Canon colou
 
 The **Colour** tab includes Canon Log conversions, HDR-to-Rec.709 transforms and support for custom `.cube` LUTs.
 
-**Apply to preview** and **Apply to export** are independent. For example, you can preview a Canon Log recording in Rec.709 while keeping the exported footage in Log for grading elsewhere.
+**Apply to preview** and **Apply to export** are independent. To use display assist while keeping the exported footage in Canon Log for grading, select only **Apply to preview**.
+
+![The Colour tab with C-Log 3 display assist enabled for preview and disabled for export.](media/preview-colour.png)
 
 ## Live headset preview
 
@@ -101,6 +111,8 @@ You can check a stereo video or photo in a headset while working on it in Double
 3. Open the displayed address in the headset browser and press **Play**.
 4. Select the player’s 180° side-by-side 3D mode.
 5. Keep the headset video playing while you play, scrub or adjust the recording in DoubleFish.
+
+![The expanded Headset preview panel with resolution per eye, frame rate and Start sharing highlighted.](media/headset-preview.png)
 
 On Quest 3, switch to **Focus View** (Theater View), enter video fullscreen and point below the window to reveal the toolbar. Choose **⋯ → Projection Mode → 180° 3D SBS**.
 
@@ -118,7 +130,9 @@ DoubleFish checks that the recording matches the saved edits. You can rename or 
 
 ## Exporting
 
-Choose an output layout in the **Export** tab.
+In the **Export** tab, choose a layout under **VR format**. The line below **Output resolution** shows the final frame size. In this example, the two 2048 × 2048 views sit side by side in a 4096 × 2048 frame.
+
+![The Export tab with 3D 180° selected and the resulting 4096 × 2048 frame size highlighted.](media/vr180-export.png)
 
 | Layout | Output |
 |---|---|
