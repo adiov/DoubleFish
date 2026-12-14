@@ -25,6 +25,7 @@ const UNSAVED_CLIP_EDITS_QUESTION: &str = "Some clip edits could not be saved. T
 
 /// The delay between the last edit and the frame render (`_seekTimer`).
 const PREVIEW_DELAY: Duration = Duration::from_millis(250);
+const EMPTY_PREVIEW_HINT: &str = "Select a video or photo in Media to preview it.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorTab {
@@ -170,7 +171,7 @@ impl AppState {
             picture: None,
             picture_is_spherical: false,
             picture_version: 0,
-            preview_hint: Some("Select a video or photo in Media to preview it.".to_owned()),
+            preview_hint: Some(EMPTY_PREVIEW_HINT.to_owned()),
             preview_due: None,
             preview_cache: PreviewFrameCache::default(),
             seek_pending: false,
@@ -260,6 +261,15 @@ impl AppState {
     /// `OpenFolder`: lists the folder's media; opens `select`, or the open or first clip when `None`.
     pub fn open_folder(&mut self, folder: String, select: Option<String>) {
         crate::library::load_folder(self, &folder, select, false);
+    }
+
+    /// Forget the pending generation so a result already in the event queue is ignored.
+    pub(crate) fn cancel_pending_clip_open(&mut self) {
+        let Some((_, operation)) = self.opening.take() else { return };
+        operation.cancel();
+        self.clip_details.clear();
+        self.clip_tooltip = None;
+        self.preview_hint = Some(EMPTY_PREVIEW_HINT.to_owned());
     }
 
     /// `LoadClipCoreAsync`, up to the first await.

@@ -386,6 +386,9 @@ pub fn load_folder(state: &mut AppState, path: &str, preferred_clip: Option<Stri
     if state.closing {
         return;
     }
+    // An empty or fully filtered folder won't start another clip to supersede the old one.
+    state.cancel_pending_clip_open();
+    state.library.status_after_load = None;
     let folder = full_path(path);
     state.set_status("Reading folder…");
     if let Some((_, operation)) = state.library.folder_job.take() {
@@ -823,6 +826,36 @@ mod tests {
         assert_eq!(trim_ending_directory_separator("D:\\"), "D:\\");
         assert_eq!(trim_ending_directory_separator("/"), "/");
         assert_eq!(trim_ending_directory_separator("/media/clips/"), "/media/clips");
+    }
+
+    #[test]
+    fn switching_folders_ignores_a_late_clip_error() {
+        let empty = folder_with("library-switch", &[]);
+        let mut state = AppState::new(None, AppPreferences::default());
+        let generation = state.next_generation();
+        let operation = CancellationTokenSource::new();
+        let token = operation.token();
+        state.opening = Some((generation, operation));
+        state.library.status_after_load = Some(("z.mp4".into(), "Skipped 2 items.".into()));
+
+        load_folder(&mut state, &empty.to_string_lossy(), None, false);
+        wait_for(&mut state, "the empty folder", |state| !state.library.is_reading_folder());
+        let status = state.status.clone();
+        assert!(status.contains("contains no supported videos or JPEG photos"));
+
+        // A worker can already have sent its result when the folder supersedes the clip.
+        state.jobs.emitter.emit(AppEvent::ClipOpened {
+            generation,
+            path: "z.mp4".into(),
+            result: Err(crate::preview::AppError::message("Late clip error")),
+        });
+        state.handle_events();
+        assert_eq!(state.status, status);
+        assert!(token.is_cancellation_requested());
+        assert!(!state.is_opening());
+        assert!(state.library.status_after_load.is_none());
+        stop_library_work(&mut state);
+        let _ = std::fs::remove_dir_all(empty);
     }
 
     #[test]
