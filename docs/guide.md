@@ -1,0 +1,344 @@
+# DoubleFish guide
+
+- [Getting started](#getting-started)
+- [Lens calibration](#lens-calibration)
+- [Stereo alignment](#stereo-alignment)
+- [Checking stereo comfort](#checking-stereo-comfort)
+- [Matching eye colours](#matching-eye-colours)
+- [Horizon and stabilization](#horizon-and-stabilization)
+- [RAW development and colour](#raw-development-and-colour)
+- [Live headset preview](#live-headset-preview)
+- [Saving clip edits](#saving-clip-edits)
+- [Exporting](#exporting)
+- [Command-line interface](#command-line-interface)
+- [MCP server](#mcp-server)
+- [Running tests](#running-tests)
+
+## Getting started
+
+Open a recording with **Open file…**, drag it into the window or open a folder to browse several clips.
+
+Switch between **Original** to see the image as recorded and **Projected** to see how it will look after conversion.
+
+In the projected preview, select **Look around** to explore the scene. Drag to turn, scroll to zoom and double-click to face forward again. On a stereo clip, use **View** to switch eyes. Looking around only changes the preview.
+
+Use **Set in** and **Set out** below the timeline to select the part of a recording you want to export. **Clear trim** restores the full recording.
+
+## Lens calibration
+
+Canon cameras can store measurements for the individual lens used to record a clip. DoubleFish uses these measurements when available to determine how each fisheye image should be projected.
+
+If the recording has no calibration data, DoubleFish can use a lens preset instead.
+
+Built-in presets include the following lenses.
+
+- Canon RF 5.2mm F2.8 L Dual Fisheye
+- Canon RF-S 3.9mm F3.5 STM Dual Fisheye
+- Canon RF 7–14mm F2.8–3.5 L Fisheye at 7mm
+- Generic 180°, 190° and 200° dual fisheye lenses
+
+Under **Correction → Advanced corrections**, you can change the calibration source, adjust the image circles, swap eyes and choose how the edges of the image are masked.
+
+**Fast** projection uses an ideal fisheye model. **Precise** projection uses the lens calibration to account for the actual optical characteristics of the lens.
+
+## Stereo alignment
+
+Even small differences in the position of the two lenses can leave details slightly higher in one eye than the other.
+
+Choose **Correction → Analyze alignment** to find corresponding details in both views and calculate a correction. Automatic alignment requires a supported recording with the camera’s factory lens calibration selected.
+
+Once the analysis finishes, select **Inspect matched details…**. Click a detail in either eye and switch between **Before alignment** and **After alignment**. The linked magnifiers show how closely the two views line up vertically.
+
+You can turn **Apply alignment** off to compare the result with the original calibration.
+
+## Checking stereo comfort
+
+Choose **Correction → Check comfort** to scan a stereo VR180 or 360° recording for potential viewing problems. The check leaves the picture and export settings unchanged.
+
+The check looks for vertical misalignment, excessive differences between the two views, abrupt changes in depth, rapid camera movement and roll.
+
+Select **Review** to jump to the moments it found. You can also select the amber markers above the timeline. Press **Esc** or choose **Done** to return to the corrections. If you change the projection or alignment, you may need to run the check again.
+
+The scan samples the entire recording roughly twice a second, including footage outside the trim. Brief changes can fall between samples, and scenes with little detail can be difficult to evaluate. Use a headset to make the final judgement.
+
+## Matching eye colours
+
+Differences in exposure or white balance between the two lenses can be distracting in a headset.
+
+Select **Colour → Match eye colours** to match the right eye to the left. DoubleFish compares shared details in up to seven frames and calculates a single correction for the recording. If there is too little matching detail or the samples disagree, DoubleFish leaves the image unchanged.
+
+Use **Hold to compare** in the projected preview to see the difference. Uncheck **Match eye colours** to remove the correction.
+
+The correction applies to stereo previews and exports independently of the colour transform checkboxes. Original and mono views stay unchanged. DoubleFish measures the difference before grading and applies the correction after the selected transform, so check the result when using a strong LUT.
+
+## Horizon and stabilization
+
+When the camera records its orientation, **Automatic horizon** can correct tilt and roll independently. You can also adjust pan, tilt and roll manually under **Advanced corrections**.
+
+For moving footage, choose a stabilization strength under **Image stabilization**.
+
+- **Standard** is a good starting point for most recordings.
+- **Prioritize stability** applies a stronger correction.
+
+Stabilization requires supported factory lens calibration and more than ten seconds of footage. Wait for the analysis to finish before exporting.
+
+## RAW development and colour
+
+Open a supported Cinema RAW Light (`.CRM`) recording and select **RAW Dev** to adjust exposure, ISO, white balance, sharpness and noise reduction.
+
+DoubleFish includes its own RAW colour model. If you have compatible Canon colour tables, select them under **Tools → RAW colour → Choose external tables…**.
+
+The **Colour** tab includes Canon Log conversions, HDR-to-Rec.709 transforms and support for custom `.cube` LUTs.
+
+**Apply to preview** and **Apply to export** are independent. For example, you can preview a Canon Log recording in Rec.709 while keeping the exported footage in Log for grading elsewhere.
+
+## Live headset preview
+
+You can check a stereo video or photo in a headset while working on it in DoubleFish.
+
+1. Connect the computer and headset to the same local network.
+2. Select **Projected**, expand **Headset preview** and choose **Start sharing**.
+3. Open the displayed address in the headset browser and press **Play**.
+4. Select the player’s 180° side-by-side 3D mode.
+5. Keep the headset video playing while you play, scrub or adjust the recording in DoubleFish.
+
+On Quest 3, switch to **Focus View** (Theater View), enter video fullscreen and point below the window to reveal the toolbar. Choose **⋯ → Projection Mode → 180° 3D SBS**.
+
+The default preview is 1440 × 1440 per eye at up to 30 fps. If playback stutters, try lowering the resolution to 960 × 960 per eye. You can also select up to 60 fps and enable **Play clip audio on the headset**.
+
+One headset can watch at a time. Anyone on the local network with the address can access the preview over HTTP while sharing is enabled. Choose **Stop sharing** when finished.
+
+## Saving clip edits
+
+Use **Clip edits → Save clip edits…** to save your adjustments in a `.doublefish.json` file. If you’re using a custom LUT, switch to **Source colour** or a built-in transform before saving.
+
+To continue on another computer, copy the recording and the edits file, open the recording and select **Clip edits → Load clip edits…**. If the clip uses a saved stereo alignment from an XML file, copy that file alongside the recording too.
+
+DoubleFish checks that the recording matches the saved edits. You can rename or move the original file, but a transcoded copy will no longer match.
+
+## Exporting
+
+Choose an output layout in the **Export** tab.
+
+| Layout | Output |
+|---|---|
+| 3D 180° | Side-by-side stereoscopic VR180 |
+| Extend to 3D 360° | Top-bottom stereoscopic 360° |
+| 2D 180° | Monoscopic VR180 |
+| Extend to 2D 360° | Monoscopic 360° |
+| 3D Theater | Flat stereoscopic video |
+| 2D Theater | Conventional flat video |
+
+When converting forward-facing fisheye footage to 360°, the rear hemisphere is black.
+
+### Choosing a video format
+
+| Format | Typical use |
+|---|---|
+| H.264 | Broad playback compatibility |
+| H.265 | High-resolution VR playback and smaller files |
+| ProRes 422 HQ | Further editing and colour grading |
+| DPX | Working with individual high-bit-depth frames |
+
+For stereoscopic VR180, the resolution setting specifies the width of each eye. An export at 4096 pixels per eye produces an 8192 × 4096 video.
+
+### Neural upscaling
+
+DoubleFish can upscale supported 4K MP4 recordings to 8K stereoscopic 180° or 360° video using the bundled ArtCNN model.
+
+Choose **Precise** projection and 4096 pixels per eye. Upscaling requires FFmpeg with libplacebo support and a Vulkan-capable GPU. It is unavailable for DPX image sequences.
+
+### Exporting multiple clips
+
+Choose **Export multiple…** to select several recordings and a destination folder. Each clip keeps its own layout, corrections and trim.
+
+If the selection includes both VR and Theater footage, you can configure their output formats separately.
+
+## Command-line interface
+
+The release ZIP includes `doublefish` alongside the desktop app.
+
+The examples below assume the executable is on your `PATH`. From the extracted folder, use `.\doublefish.exe` in PowerShell or `./doublefish` on macOS.
+
+Run `doublefish --help` for the complete list of options.
+
+### Inspect a recording
+
+```sh
+doublefish probe clip.mp4
+```
+
+This reports the resolution, frame rate, duration, codec, colour information, timecode and any lens calibration stored in the recording.
+
+### Compare the original and projected image
+
+```sh
+doublefish preview clip.mp4 original.png --time 2 --width 960 --source
+doublefish preview clip.mp4 projected.png --time 2 --width 960
+```
+
+Both commands extract the same frame, two seconds into the recording.
+
+### Make a short test export
+
+```sh
+doublefish convert clip.mp4 test.mp4 --layout 3d180 --in 2 --out 5 --eye-size 960
+```
+
+This exports three seconds of VR180 video at 1920 × 960. The in and out points are measured from the beginning of the recording.
+
+To export the full clip at the recommended resolution, omit the trim and size options.
+
+```sh
+doublefish convert clip.mp4 output.mp4
+```
+
+### Apply automatic corrections
+
+For supported recordings with embedded calibration and camera orientation, you can level the horizon and align the two views in one pass.
+
+```sh
+doublefish convert clip.mp4 corrected.mp4 --auto-horizon --auto-parallax
+```
+
+To include stabilization on a supported clip longer than ten seconds, add `--stabilize standard`.
+
+```sh
+doublefish convert clip.mp4 stabilized.mp4 --auto-horizon --auto-parallax --stabilize standard
+```
+
+### Use a lens preset
+
+List the available presets with their IDs.
+
+```sh
+doublefish presets
+```
+
+For an RF-S 3.9mm recording without calibration data, try the following preset.
+
+```sh
+doublefish preview clip.mp4 frame.png --lens rf-s-3.9mm-f3.5-stm-dual-fisheye --auto-centers
+```
+
+For this lens, detecting only the centres preserves the preset’s intended field of view.
+
+### Develop RAW footage
+
+```sh
+doublefish preview clip.CRM frame.png --raw-space bt709 --raw-gamma bt709
+```
+
+This example produces a Rec.709 preview. RAW development defaults to Cinema Gamut and Canon Log 2, using the recorded white balance and ISO.
+
+### Verify VR metadata
+
+```sh
+doublefish inspect output.mp4
+```
+
+By default, this checks for side-by-side VR180 metadata. Use `--any-layout` to accept other recognised VR layouts.
+
+### Useful options
+
+| Option | Description |
+|---|---|
+| `--in`, `--out` | Trim using seconds or `h:mm:ss` |
+| `--eye-size` | Set the output width per eye |
+| `--color` | Apply a colour transform or `.cube` LUT |
+| `--codec` | Select the video encoder or DPX output |
+| `--audio none` | Remove audio |
+| `--overwrite` | Replace an existing output file |
+| `--ffmpeg-dir` | Specify the folder containing FFmpeg and ffprobe |
+
+You can also set `DOUBLEFISH_FFMPEG_DIR` to avoid specifying the folder on every command.
+
+Progress is written to standard error. Press **Ctrl+C** to cancel an export and remove the unfinished output.
+
+## MCP server
+
+DoubleFish supports the Model Context Protocol (MCP), allowing an AI assistant to inspect recordings, preview corrections and run exports locally.
+
+Give the assistant absolute paths to your media files. There are two ways to connect.
+
+### Desktop editor
+
+Use this mode when you want to see and interact with the assistant’s work.
+
+Choose **Tools → Copy MCP configuration** in DoubleFish and paste the configuration into your MCP client.
+
+The first editor tool call opens a dedicated DoubleFish window. You and the assistant work with the same clip, adjustments, preview and export queue. Any confirmation prompts appear in that window.
+
+Here are a few requests you can try.
+
+> Open this recording, check the lens calibration and show me the projected frame at five seconds.
+
+> Analyze the stereo alignment and let me compare the result before exporting.
+
+> Export the first ten seconds using the current editor settings.
+
+If you move the DoubleFish installation, copy the configuration again so the executable path is updated.
+
+### Background media tools
+
+Use this mode for inspecting files and running exports without opening the desktop editor.
+
+Configure your MCP client to launch the `doublefish` executable with the argument `mcp`.
+
+```json
+{
+  "mcpServers": {
+    "doublefish": {
+      "command": "C:\\DoubleFish\\doublefish.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Replace the example path with the absolute path to your installation.
+
+The background server provides the following tools.
+
+| Tool | Purpose |
+|---|---|
+| `inspect_clip` | Read recording and calibration information |
+| `preview_frame` | Render an original or projected frame |
+| `start_export` | Start an export using CLI defaults |
+| `get_export_status` | Check progress and the final result |
+| `cancel_export` | Request cancellation of an active export |
+
+Use an absolute path for the output file. The background server runs one export at a time and requires a new output filename in an existing folder.
+
+Pass the `job_id` returned by `start_export` to `get_export_status` to check progress. Keep the MCP connection open until the export finishes. Disconnecting cancels an active render.
+
+If the client cannot find FFmpeg, set `DOUBLEFISH_FFMPEG_DIR` in the server’s environment to the folder containing both `ffmpeg` and `ffprobe`.
+
+### Manual configuration
+
+| Mode | Executable | Argument |
+|---|---|---|
+| Desktop, Windows | `doublefish-app.exe` | `--mcp` |
+| Desktop, macOS | `DoubleFish.app/Contents/MacOS/doublefish-app` | `--mcp` |
+| Background, Windows | `doublefish.exe` | `mcp` |
+| Background, macOS | `doublefish` | `mcp` |
+
+Both servers communicate over standard input and output.
+
+## Running tests
+
+Run the workspace tests from the repository root.
+
+```sh
+cargo test --workspace --release --locked
+```
+
+Some integration tests use camera originals or reference data stored outside the source tree.
+
+| Environment variable | Purpose |
+|---|---|
+| `DOUBLEFISH_TEST_REFERENCE_DIR` | Root of the reference datasets |
+| `DOUBLEFISH_TEST_R5C_CLIP` | Canon EOS R5 C Cinema RAW Light recording |
+| `DOUBLEFISH_TEST_R5C_MP4_CLIP` | Canon EOS R5 C MP4 recording |
+
+Tests that require additional calibration or decoding baselines identify the missing setting in their skip message.
