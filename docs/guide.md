@@ -9,6 +9,7 @@
 - [RAW development and colour](#raw-development-and-colour)
 - [Live headset preview](#live-headset-preview)
 - [Saving clip edits](#saving-clip-edits)
+- [DaVinci Resolve](#davinci-resolve)
 - [Exporting](#exporting)
 - [Command-line interface](#command-line-interface)
 - [MCP server](#mcp-server)
@@ -146,6 +147,61 @@ To continue on another computer, copy the recording and the edits file, open the
 
 DoubleFish checks that the recording matches the saved edits. You can rename or move the original file, but a transcoded copy will no longer match.
 
+## DaVinci Resolve
+
+Keep the original video on your Resolve timeline and make geometry corrections in DoubleFish. The **DoubleFish** OpenFX effect applies the calibrated projection, eye order, alignment, horizon, masks and per-frame stabilization. Resolve handles decoding, RAW development and grading.
+
+The plugin targets Resolve 21.1 or later.
+
+### Install and link a recording
+
+1. Extract the full release package. In DoubleFish, choose **Tools → DaVinci Resolve plugin → Install…**, confirm the destination and approve the administrator prompt. Restart Resolve. The same menu shows the installed version and offers **Remove…**.
+2. Open a video with lens calibration in DoubleFish. Adjust the corrections, choose **180°** or **Theater** and the Theater crop in **Export**, then wait for any stabilization analysis to finish.
+3. Choose **Clip edits → Save Resolve link**. For `clip.mp4`, DoubleFish writes `clip.mp4.doublefish-link.json` in the same folder. It needs write access there. Keep the two files together when moving media. Use [Save clip edits](#saving-clip-edits) separately to transfer editable settings.
+4. Add **DoubleFish** from OpenFX to the clip using one of the workflows below.
+
+For manual installation, copy the entire `DoubleFish.ofx.bundle` folder into the system plugin folder and restart Resolve.
+
+| Platform | Bundle location in the release | System plugin folder |
+|---|---|---|
+| Windows x64 | Beside `doublefish-app.exe` | `C:\Program Files\Common Files\OFX\Plugins\` |
+| Apple silicon | `DoubleFish.app/Contents/Resources/` | `/Library/OFX/Plugins/` |
+
+On macOS, the app’s installer removes the quarantine attribute from the plugin copy it installs. Verify the download before installing.
+
+### Ordinary project with side-by-side video
+
+Leave **Stereoscopic Mode** at **Monoscopic** to keep both image circles together. Apply DoubleFish on the first **Color** node or as an **Edit** effect. For a square timeline, set **Stereo source → Both eyes in one frame**.
+
+**Fit** preserves the whole recording and usually leaves borders. To fill a 3D 180° frame, use a 2:1 timeline such as 3840 × 1920 or 8192 × 4096 in Studio. Select **Fill** for the clip’s scaling in Resolve and for **Input scaling** in DoubleFish. Turn on **Show framing guide**. If the crop cuts a lens circle, switch both settings to **Stretch**. Turn the guide off before delivery.
+
+### Stereoscopic 3D or Immersive project in Studio
+
+1. In **Clip Attributes**, set **Stereoscopic Mode → Side by Side**. Enable **Swap Eyes** for the usual Canon dual-fisheye order, where the viewer’s left eye occupies the right half of the recording. Check the file half in **Status**. The plugin cannot read the **Swap Eyes** setting.
+2. Choose **Projection Format → None** or **Rectilinear** for Theater. Avoid **Equirectangular 180°** on Canon recordings. Resolve can project the picture before the effect receives it.
+3. Apply the effect on the **Color** page. The Edit page can label both eyes as left. For a non-square timeline, set **Stereo source → One eye per frame** explicitly.
+
+### Change corrections and check the effect
+
+Select **Open in DoubleFish** to open the recording in a new window. If Resolve cannot find the app, start DoubleFish normally once. Make the edits, save the link again and press **Reload** in Resolve. DoubleFish also updates an existing link after stabilization, on clip changes and on close. The first save is always manual. Resolve can cache frames, so reload explicitly after changes.
+
+| Control | What to check |
+|---|---|
+| **Status** | Check the link and eye order. For a missing, unreadable or mismatched link, the effect passes through the original picture. The recording check compares file size. |
+| **Stereo source** | Auto assumes one eye on a square timeline or when Resolve asks for the right eye. Override this if the guide shows the wrong circles. |
+| **Input scaling** | Match Resolve’s Fit, Fill, Crop (no resize) or Stretch. Resolve does not report this setting. Auto assumes Fit for a whole recording and Fill for one eye. |
+| **View** | Auto shows both eyes side by side for 3D, the left eye for 2D, or the eye supplied by Resolve. Choose a single eye to inspect it. |
+| **Show framing guide** | Check the lens outlines, optical centres, scaling and source frame on the unconverted picture. |
+| **Show problems in the picture** | Enabled by default. Warnings are drawn into the image and can appear in delivered video. |
+| **Frame offset** | Leave at zero on Edit and Color. This applies when the host omits the source frame number. Fusion is unsupported in this release. |
+
+### Limits when grading and delivering
+
+- Resolve scales clips to timeline resolution before the effect. An 8K clip on a UHD timeline loses detail. For full resolution, use a timeline at least as large as the recording in Studio. Leave Inspector transforms, cropping, Dynamic Zoom, lens correction, stabilization and Input Sizing off until after projection.
+- For speed changes, use **Nearest** to avoid blending frames. A different timeline frame rate can drop or repeat pictures. Stabilization follows the source frame Resolve reports and uses the nearest correction outside the analyzed range.
+- Links always use Precise projection for the full recording. DoubleFish trim, output size, colour, eye matching, LUTs, upscaling and encoder settings stay in the app. Resolve’s decoding and scaling can change pixel values. CPU processing can be slow at 8K. Try Resolve’s render cache for playback.
+- Extended 360° layouts render as 180° in the effect. Resolve delivery lacks VR180 metadata. For a tagged VR180 file, [export from DoubleFish](#exporting) or add the metadata separately.
+
 ## Exporting
 
 In the **Export** tab, choose a layout under **VR format**. The line below **Output resolution** shows the final frame size. In this example, the two 2048 × 2048 views sit side by side in a 4096 × 2048 frame.
@@ -246,6 +302,17 @@ To include stabilization on a supported clip longer than ten seconds, add `--sta
 ```sh
 doublefish convert clip.mp4 stabilized.mp4 --auto-horizon --auto-parallax --stabilize standard
 ```
+
+### Save a link for DaVinci Resolve
+
+Use a recording with lens calibration. These commands save the projection settings beside the recording without encoding a video.
+
+```sh
+doublefish link clip.mp4 --auto-horizon --layout 3d180
+doublefish link clip.mp4 --layout 3d-theater --theater-crop 16:9 --stabilize standard --overwrite
+```
+
+The effect looks for `clip.mp4.doublefish-link.json`. Use `--out <file>` to stage a link elsewhere. Put it beside the clip with the expected name before you use it in Resolve. Use `--overwrite` to replace an existing file, then press **Reload** in the effect. The link always uses Precise projection and covers the whole clip. Resolve handles decoding and colour.
 
 ### Use a lens preset
 

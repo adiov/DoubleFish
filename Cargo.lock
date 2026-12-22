@@ -569,6 +569,7 @@ name = "doublefish-cli"
 version = "0.6.0"
 dependencies = [
  "doublefish-core",
+ "same-file",
  "serde_json",
 ]
 
@@ -601,6 +602,14 @@ dependencies = [
  "bytemuck",
  "pollster",
  "wgpu",
+]
+
+[[package]]
+name = "doublefish-ofx"
+version = "0.6.0"
+dependencies = [
+ "doublefish-core",
+ "rayon",
 ]
 
 [[package]]

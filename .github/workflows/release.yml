@@ -57,8 +57,12 @@ jobs:
 
       - name: Build and test
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           ./tools/release/Build-DoubleFish.ps1 -Toolchain $env:RUST_TOOLCHAIN -Target $env:RUST_TARGET
           cargo "+$env:RUST_TOOLCHAIN" test --locked --release --target $env:RUST_TARGET -p doublefish-cli -p doublefish-app
+          cargo "+$env:RUST_TOOLCHAIN" test --locked --release --target $env:RUST_TARGET -p doublefish-ofx
+          cargo "+$env:RUST_TOOLCHAIN" test --locked --release --target $env:RUST_TARGET -p doublefish-core --lib -- link::
+          cargo "+$env:RUST_TOOLCHAIN" test --locked --release --target $env:RUST_TARGET -p doublefish-core --lib -- remap::float_rgba::
 
       - name: Package and smoke test
         run: ./tools/release/Package-DoubleFish.ps1 -Toolchain $env:RUST_TOOLCHAIN -Target $env:RUST_TARGET

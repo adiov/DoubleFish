@@ -11,7 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-$tree = cargo "+$Toolchain" tree --locked --target $Target --edges normal --prefix none -p doublefish-app -p doublefish-cli --format '{p}'
+$tree = cargo "+$Toolchain" tree --locked --target $Target --edges normal --prefix none -p doublefish-app -p doublefish-cli -p doublefish-ofx --format '{p}'
 $selected = @{}
 foreach ($line in $tree) {
     if ($line -match '^(\S+) v(\S+)') {

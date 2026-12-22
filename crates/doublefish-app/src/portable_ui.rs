@@ -157,7 +157,10 @@ pub fn begin_save(state: &mut AppState, destination: &str) {
     }
     state.set_status("Saving clip edits and checking the source…");
     match prepare_save(state, destination) {
-        Ok(job) => start(state, job),
+        Ok(job) => {
+            crate::resolve_link::refresh_existing(state);
+            start(state, job);
+        }
         Err(message) => fail(state, "saved", &message),
     }
 }

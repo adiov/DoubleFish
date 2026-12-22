@@ -23,6 +23,14 @@ pub fn menu_bar(ui: &mut egui::Ui, state: &mut AppState) {
                     ui.close();
                     crate::portable_ui::load_clip_edits(state);
                 }
+                ui.separator();
+                if ui.add_enabled(crate::resolve_link::can_save(state), egui::Button::new("Save Resolve link"))
+                    .on_disabled_hover_text("Open a video with factory lens calibration.")
+                    .clicked()
+                {
+                    ui.close();
+                    crate::resolve_link::save(state);
+                }
             });
         });
     }
@@ -35,6 +43,7 @@ pub fn menu_bar(ui: &mut egui::Ui, state: &mut AppState) {
             ui.menu_button("Image processing", |ui| image_processing_menu(ui, state));
             ui.menu_button("FFmpeg", |ui| ffmpeg_menu(ui, state));
             ui.menu_button("RAW colour", |ui| raw_colour_menu(ui, state));
+            ui.menu_button("DaVinci Resolve plugin", |ui| resolve_plugin_menu(ui, state));
         });
         ui.separator();
         if ui.button("Copy MCP configuration")
@@ -51,6 +60,41 @@ pub fn menu_bar(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
     });
+}
+
+fn resolve_plugin_menu(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::installer::{self, Action};
+
+    ui.label(installer::status());
+    ui.separator();
+    for (action, verb) in [(Action::Install, "Install"), (Action::Remove, "Remove")] {
+        if !ui.add_enabled(!state.plugin_install_running, egui::Button::new(format!("{verb}…"))).clicked() {
+            continue;
+        }
+        ui.close();
+        let destination = installer::destination();
+        let prompt = format!("{verb} the DoubleFish plugin for all users?\n\n{}\n\nAdministrator approval is required.", destination.display());
+        let answer = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title(format!("{verb} DaVinci Resolve plugin"))
+            .set_description(prompt)
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if answer == rfd::MessageDialogResult::Yes {
+            let emitter = state.jobs.emitter.clone();
+            let result = std::thread::Builder::new().name("doublefish-resolve-plugin".into()).spawn(move || {
+                emitter.emit(crate::jobs::AppEvent::ResolvePluginFinished(installer::run(action)));
+            });
+            match result {
+                Ok(_) => {
+                    state.plugin_install_running = true;
+                    state.set_status("Waiting for the Resolve plugin installer…");
+                }
+                Err(error) => state.set_status(format!("Couldn’t start the Resolve plugin installer. {error}")),
+            }
+        }
+        break;
+    }
 }
 
 fn mcp_configuration() -> Result<String, String> {

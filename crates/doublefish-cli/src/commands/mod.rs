@@ -7,6 +7,7 @@ pub mod describe;
 pub mod detect_circles_command;
 pub mod global_options;
 pub mod inspect_command;
+pub mod link_command;
 pub mod presets_command;
 pub mod preview_command;
 pub mod probe_command;

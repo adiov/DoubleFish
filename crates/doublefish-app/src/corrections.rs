@@ -1329,6 +1329,8 @@ fn complete_stabilization(state: &mut AppState, job: &StabilizationJob, paths: &
         state.remember_clip_edits();
         set_folder_status(state, &path, Some(status));
         sync_session(state);
+        // The session now carries the finished path instead of the pending message.
+        crate::resolve_link::refresh_existing(state);
         state.schedule_preview();
     } else if let Some(requested) =
         state.clip_edits.complete_background_stabilization(&path, job.source, &job.geometry, job.detection, paths, provenance)

@@ -116,6 +116,9 @@ pub struct AppState {
     pub clip_edits: crate::clip_edits::ClipEditsStore,
     /// False for the smoke run and tests: they must not rewrite the user's preferences.
     pub persist_preferences: bool,
+    /// Normal windows refresh existing Resolve links. Check runs leave recordings alone.
+    pub update_resolve_links: bool,
+    pub plugin_install_running: bool,
     /// The RAW Dev tab (raw_development.rs).
     pub raw: crate::raw_development::RawState,
     /// Stereo alignment and stabilization (corrections.rs).
@@ -192,6 +195,8 @@ impl AppState {
             allow_close: false,
             clip_edits: crate::clip_edits::ClipEditsStore::default(),
             persist_preferences: false,
+            update_resolve_links: false,
+            plugin_install_running: false,
             raw: Default::default(),
             corrections: Default::default(),
             stereo: Default::default(),
@@ -306,6 +311,8 @@ impl AppState {
         self.stop_preview();
         self.preview_cache = PreviewFrameCache::default();
         self.remember_clip_edits();
+        self.set_status("Reading media information…");
+        crate::resolve_link::refresh_existing(self);
         // `ResetParallaxControls` and `ResetStabilization`: an analysis that ends from now on
         // belongs to a clip that is no longer open.
         crate::corrections::leave_clip(self);
@@ -319,7 +326,6 @@ impl AppState {
         self.export_notice = None;
         self.clip_details = file_name(path);
         self.clip_tooltip = Some(path.to_owned());
-        self.set_status("Reading media information…");
 
         let generation = self.next_generation();
         let operation = CancellationTokenSource::new();
@@ -956,6 +962,10 @@ impl AppState {
         match event {
             AppEvent::UpdateAvailable(release) => self.update = Some(release),
             AppEvent::FFmpegSetup(event) => crate::ffmpeg_setup::handle_event(self, event),
+            AppEvent::ResolvePluginFinished(result) => {
+                self.plugin_install_running = false;
+                self.set_status(result.unwrap_or_else(|message| format!("Couldn’t change the Resolve plugin. {message}")));
+            }
             AppEvent::ClipOpened { generation, path, result } => {
                 if self.opening.as_ref().is_some_and(|(current, _)| *current == generation) {
                     self.opening = None;
@@ -1115,6 +1125,7 @@ impl AppState {
     }
 
     fn shut_down(&mut self) {
+        crate::resolve_link::refresh_existing(self);
         self.remember_clip_edits();
         self.clip_edits.save();
         self.save_preferences();

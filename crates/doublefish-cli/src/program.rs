@@ -9,7 +9,7 @@ use doublefish_core::CancellationToken;
 
 use crate::cancel_key;
 use crate::commands::{
-    convert_command, detect_circles_command, inspect_command, presets_command, preview_command, probe_command,
+    convert_command, detect_circles_command, inspect_command, link_command, presets_command, preview_command, probe_command,
 };
 use crate::console;
 use crate::exit_codes;
@@ -85,6 +85,7 @@ fn run<Argument: AsRef<str>>(arguments: &[Argument], cancellation_token: &Cancel
         }
         "mcp" => Err(CliError::usage("Usage: doublefish mcp")),
         "convert" => convert_command::run(command_arguments, cancellation_token),
+        "link" => link_command::run(command_arguments, cancellation_token),
         "preview" => preview_command::run(command_arguments, cancellation_token),
         "probe" => probe_command::run(command_arguments, cancellation_token),
         "detect-circles" => detect_circles_command::run(command_arguments, cancellation_token),

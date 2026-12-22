@@ -5,13 +5,19 @@ param(
     [string] $Toolchain,
     [Parameter(Mandatory)]
     [ValidateSet('x86_64-pc-windows-gnullvm', 'aarch64-apple-darwin')]
-    [string] $Target
+    [string] $Target,
+    [string] $OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 . "$PSScriptRoot/BuildPaths.ps1"
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$dist = if ($OutputDirectory) {
+    [IO.Path]::GetFullPath($OutputDirectory, (Get-Location).ProviderPath)
+} else {
+    Join-Path $repo 'dist'
+}
 $platform = if ($Target -eq 'x86_64-pc-windows-gnullvm') { 'windows-x64' } else { 'macos-arm64' }
 if (($platform -eq 'windows-x64' -and !$IsWindows) -or ($platform -eq 'macos-arm64' -and !$IsMacOS)) {
     throw "Run the packager on $platform so it can test the packaged binaries."
@@ -40,7 +46,6 @@ try {
     $work = Join-Path $metadata.target_directory ('package-' + [guid]::NewGuid().ToString('N'))
     $package = Join-Path $work 'DoubleFish'
     $licenses = Join-Path $package 'licenses'
-    $dist = Join-Path $repo 'dist'
     New-Item -ItemType Directory -Path $licenses, $dist -Force | Out-Null
 
     $notices = @(
@@ -50,6 +55,7 @@ try {
         'crates/doublefish-crx/LICENSE.LGPL-2.1.txt',
         'crates/doublefish-core/assets/LICENSE.ArtCNN.txt',
         'crates/doublefish-core/assets/LICENSE.NvidiaNvdecode.txt',
+        'licenses/OpenFX.txt',
         'licenses/fonts/emoji-icon-font-mit-license.txt',
         'licenses/fonts/Hack-Regular.txt',
         'licenses/fonts/OFL.txt',
@@ -76,6 +82,43 @@ try {
     if (!$rustLicenses.Count) { throw 'No Rust licenses were listed in the toolchain manifest.' }
     foreach ($notice in $rustLicenses) { Copy-PackageNotice $rustDoc $rustNotices $notice }
     & "$PSScriptRoot/Write-DependencyNotices.ps1" -Toolchain $Toolchain -Target $Target -OutputPath (Join-Path $licenses 'Cargo-dependencies.txt')
+
+    # Assemble the plugin before signing the enclosing application. The archive
+    # includes only the platform-specific executable directory for this build.
+    if ($IsWindows) {
+        $pluginBundlePath = 'DoubleFish.ofx.bundle'
+        $pluginExecutablePath = 'Contents/Win64/DoubleFish.ofx'
+        $library = 'doublefish_ofx.dll'
+    } else {
+        $pluginBundlePath = 'DoubleFish.app/Contents/Resources/DoubleFish.ofx.bundle'
+        $pluginExecutablePath = 'Contents/MacOS/DoubleFish.ofx'
+        $library = 'libdoublefish_ofx.dylib'
+    }
+    $pluginBundle = Join-Path $package $pluginBundlePath
+    $plugin = Join-Path $pluginBundle $pluginExecutablePath
+    $pluginResources = Join-Path $pluginBundle 'Contents/Resources'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $plugin), $pluginResources -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $binaries $library) -Destination $plugin
+    Set-Content -LiteralPath (Join-Path $pluginResources 'version.txt') -Value $version -Encoding utf8NoBOM -NoNewline
+    if ($IsMacOS) {
+        @"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>org.doublefish.ofx</string>
+    <key>CFBundleName</key><string>DoubleFish</string>
+    <key>CFBundleExecutable</key><string>DoubleFish.ofx</string>
+    <key>CFBundlePackageType</key><string>BNDL</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version</string>
+</dict>
+</plist>
+"@ | Set-Content -LiteralPath (Join-Path $pluginBundle 'Contents/Info.plist') -Encoding utf8NoBOM
+        chmod +x $plugin
+        codesign --force --sign - $plugin
+        codesign --force --sign - $pluginBundle
+    }
 
     if ($IsWindows) {
         Copy-Item -LiteralPath (Join-Path $binaries 'doublefish-app.exe'), (Join-Path $binaries 'doublefish.exe') -Destination $package
@@ -135,11 +178,18 @@ try {
     $package = Join-Path $extracted 'DoubleFish'
     $app = Join-Path $package $appPath
     $cli = Join-Path $package $cliPath
-    Assert-DoubleFishBuildPathsRemoved @($app,$cli) $repo $metadata
+    $pluginBundle = Join-Path $package $pluginBundlePath
+    $plugin = Join-Path $pluginBundle $pluginExecutablePath
+    $installedVersion = Get-Content -Raw -LiteralPath (Join-Path $pluginBundle 'Contents/Resources/version.txt')
+    if ($installedVersion -cne $version) { throw 'The packaged OpenFX version does not match the app.' }
+    Assert-DoubleFishBuildPathsRemoved @($app,$cli,$plugin) $repo $metadata
     if ($IsMacOS) {
+        codesign --verify --strict $pluginBundle
         codesign --verify --strict (Join-Path $package 'DoubleFish.app')
         codesign --verify --strict $cli
     }
+    cargo "+$Toolchain" run --locked --release --target $Target -p doublefish-ofx --example smoke -- $plugin | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The packaged OpenFX smoke test failed.' }
     $clip = Join-Path $work 'test.mp4'
     $smoke = Join-Path $work 'smoke'
     ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x320:rate=30' -t 1 -c:v libx264 -pix_fmt yuv420p $clip

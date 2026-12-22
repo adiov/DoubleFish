@@ -1,7 +1,7 @@
 //! Port of src/DoubleFish.Cli/HelpText.cs.
 //!
-//! The text is the C# text character for character (generated from the C# file), so it names NVENC on
-//! every platform. On macOS the engine maps `h265-nvenc` and ProRes to VideoToolbox encoders
+//! The inherited options name NVENC on every platform. On macOS the engine maps
+//! `h265-nvenc` and ProRes to VideoToolbox encoders
 //! (`sink::video_toolbox`); that mapping has never run on a Mac, so the help does not promise it yet.
 
 /// The text printed by `doublefish --help`. Its lines end in a line feed on every platform, as in
@@ -10,6 +10,8 @@ pub const FULL: &str = r#"doublefish - converts dual fisheye VR clips to VR and 
 
 USAGE
   doublefish convert <in> <output file or DPX directory> [conversion options] [encoder options]
+  doublefish link <in> [conversion options] [--layout <name>] [--theater-crop <ratio>]
+                  [--out <file>] [--overwrite]
   doublefish preview <in> <out.png> [--time t] [--width N] [--source] [conversion options]
   doublefish probe <in>
   doublefish detect-circles <in> [--time t]
@@ -20,6 +22,8 @@ USAGE
 
 COMMANDS
   convert          Convert a clip (or the part between --in and --out).
+  link             Save a DaVinci Resolve link beside the recording.
+                   Requires lens calibration and always uses Precise projection.
   preview          Write one projected side-by-side 180° frame as a PNG.
                    --source keeps the fisheye view. An explicit --color applies to calibrated R5 C MP4.
   probe            Print frame size, frame rate, length, codec, colour tags,
@@ -33,7 +37,7 @@ COMMANDS
   mcp              Serve media tools to an MCP client over standard input and output.
                    Use doublefish-app --mcp for tools that also control a desktop window.
 
-CONVERSION OPTIONS (convert and preview)
+CONVERSION OPTIONS (convert, preview and link)
   --calibration <source>   Where the starting values come from:
                            auto    the lens calibration stored in the clip
                                    (this lens unit's factory measurements);
@@ -138,13 +142,22 @@ RAW DEVELOPMENT OPTIONS (convert, preview)
                            stabilization analysis on R5 C 8K 12-bit RAW
                            recorded with the RF 5.2mm Dual Fisheye.
 
-ENCODER OPTIONS (convert)
+RESOLVE LINK OPTIONS (link)
+  --out <file>             Write to this path instead of <in>.doublefish-link.json.
+  --overwrite              Replace an existing link.
+                           Links cover the entire recording. Resolve handles
+                           RAW development and colour. Reload after saving.
+
+LAYOUT OPTIONS (convert and link)
   --layout <name>          3d180 (default), 3d360, 2d180, 2d360,
                            3d-theater, or 2d-theater.
-                           360° layouts pad the rear hemisphere with black.
+                           360° layouts add black padding in exports.
+                           In Resolve they render as 180°.
                            2D layouts use the viewer's left eye.
   --theater-crop <ratio>   16:9 (default), 8:9, 1:1, 4:3, 9:16, 3:4,
                            or uncropped. Uses Precise remapping.
+
+ENCODER OPTIONS (convert)
   --theater-mode <1|2>     3D Theater display mode. Mode 2 writes a 1:2
                            pixel aspect ratio for the 16:9 per-eye crop.
   --neural-upscale [file]  Double 4K MP4 to 8K 3D 180° or 360° with ArtCNN.
@@ -186,6 +199,7 @@ EXIT CODES
   0 success   1 failed   2 bad command line   130 cancelled
 
 EXAMPLES
+  doublefish link clip.mp4 --auto-horizon --stabilize standard
   doublefish convert clip.mp4 out.mp4 --projection precise --mask feather --auto-horizon
   doublefish convert clip.mp4 out.mp4 --lens rf-s-3.9mm-f3.5-stm-dual-fisheye
   doublefish convert clip.mp4 out.mp4 --calibration preset --auto-circles --color clog3

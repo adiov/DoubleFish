@@ -689,7 +689,7 @@ fn contains_a_dpx_file(directory: &str) -> Result<bool> {
 }
 
 /// `File.Move(source, destination, overwrite)`.
-fn move_file(source: &str, destination: &str, overwrite: bool) -> Result<()> {
+pub fn move_file(source: &str, destination: &str, overwrite: bool) -> Result<()> {
     if overwrite {
         std::fs::rename(source, destination)?;
     } else {

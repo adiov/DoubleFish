@@ -72,6 +72,7 @@ pub(crate) mod theater_preview;
 
 // The export runner.
 pub(crate) mod export_job_runner;
+pub use export_job_runner::move_file;
 pub mod exporter;
 
 // The previews and stills.
@@ -86,6 +87,15 @@ pub(crate) mod nvdec_preview_decoder;
 pub(crate) mod precise_preview;
 mod preview_frame_cache;
 pub mod preview_renderer;
+
+/// Frame count shared by portable edits and Resolve links. A RAW container owns its frame count.
+pub fn recording_frame_count(media: &crate::api::MediaInfo) -> Option<i64> {
+    if preview_renderer::is_cinema_raw(media) {
+        doublefish_crx::CrmFile::open_with(&media.path, true).ok().map(|file| i64::from(file.frame_count()))
+    } else {
+        media.reported_video_frame_count.filter(|_| media.has_matching_video_frame_rates).map(i64::from)
+    }
+}
 pub(crate) mod r5c_mp4_source_preview;
 pub mod still_image_exporter;
 pub(crate) mod theater_still_renderer;

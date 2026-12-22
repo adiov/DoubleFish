@@ -1,0 +1,20 @@
+[package]
+name = "doublefish-ofx"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+
+[lib]
+name = "doublefish_ofx"
+crate-type = ["cdylib", "rlib"]
+
+[[test]]
+name = "open_in_app"
+harness = false
+
+[dependencies]
+doublefish-core = { path = "../doublefish-core", default-features = false, features = ["link"] }
+rayon = "1"
+
+[lints]
+workspace = true

@@ -12,6 +12,7 @@ Try the **RF-S3.9mm Original Clip** from [Canon’s sample page](https://app.ssw
 - **Stereo correction:** Automatically align the left and right views, inspect the results and match the brightness and colour between eyes.
 - **VR comfort check:** Scan recordings for potential sources of discomfort, including vertical misalignment, excessive parallax, sudden depth changes and rapid camera movement. Review flagged moments directly on the timeline.
 - **Horizon and stabilization:** Level the horizon using the camera’s recorded orientation or adjust it by hand. Stabilize moving footage on supported cameras.
+- **DaVinci Resolve** can apply DoubleFish projection, alignment, lens masks and stabilization to the original recording on the timeline through the included OpenFX plugin.
 - **RAW development and colour:** Work directly with Canon Cinema RAW Light footage, adjust exposure and white balance, convert Canon Log to Rec.709 or apply your own LUTs.
 - **Live VR preview:** Look around the projected image on your desktop or stream it to a headset over your local network. See your adjustments as you make them, without having to export first.
 - **Export and batch processing:** Trim clips, queue multiple exports and choose between H.264, H.265, ProRes and DPX image sequences. Supported 4K footage can also be upscaled to 8K.
@@ -24,6 +25,8 @@ Try the **RF-S3.9mm Original Clip** from [Canon’s sample page](https://app.ssw
 3. If prompted for FFmpeg, select **Install with Homebrew** on a Mac with Homebrew, or **Download and install** for a copy managed by DoubleFish. To use an existing installation, select **Choose folder…** and locate the folder containing both `ffmpeg` and `ffprobe`.
 
 **Tools → FFmpeg** shows the active installation and its version when available. Use the original installer or package manager to update or remove an external copy. See the [FFmpeg guide](https://github.com/adiov/DoubleFish/blob/main/docs/guide.md#ffmpeg) for setup options.
+
+For [DaVinci Resolve](https://github.com/adiov/DoubleFish/blob/main/docs/guide.md#davinci-resolve), choose **Tools → DaVinci Resolve plugin → Install…**, restart Resolve and use **Clip edits → Save Resolve link** for each calibrated recording.
 
 The Windows build is unsigned and the macOS build is unnotarized. After verifying the download, follow your system’s per-app instructions or build locally. [Windows SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [macOS Gatekeeper](https://support.apple.com/en-us/102445)
 

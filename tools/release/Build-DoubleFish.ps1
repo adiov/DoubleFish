@@ -27,6 +27,20 @@ try {
             }
         }
     if ($binaries.Count -ne 2) { throw 'Cargo did not report both release executables.' }
+
+    # Keep the plugin in a separate invocation. Building it alongside the app would
+    # unify doublefish-core features and pull in the app's FFmpeg and GPU modules.
+    cargo @cargoToolchain build --release --locked @cargoTarget -p doublefish-ofx --lib --message-format=json-render-diagnostics |
+        ForEach-Object {
+            $artifact = ConvertFrom-Json $_
+            if ($artifact.reason -eq 'compiler-artifact' -and $artifact.target.name -eq 'doublefish_ofx' -and
+                $artifact.target.crate_types -contains 'cdylib') {
+                $libraries = @($artifact.filenames | Where-Object { [IO.Path]::GetExtension($_) -in @('.dll', '.dylib') })
+                if ($libraries.Count -ne 1) { throw 'Cargo did not report exactly one OpenFX dynamic library.' }
+                $binaries['doublefish_ofx'] = $libraries[0]
+            }
+        }
+    if (!$binaries['doublefish_ofx']) { throw 'Cargo did not report the DoubleFish OpenFX plugin.' }
     Assert-DoubleFishBuildPathsRemoved @($binaries.Values) $repo $metadata
 } finally {
     $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags

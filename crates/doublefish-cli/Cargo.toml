@@ -20,6 +20,7 @@ full = []
 
 [dependencies]
 doublefish-core = { path = "../doublefish-core", features = ["ffmpeg", "gpu"] }
+same-file = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [lints]

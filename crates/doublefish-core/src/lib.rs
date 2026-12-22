@@ -35,6 +35,8 @@ pub mod ffmpeg;
 pub mod imaging;
 #[cfg(feature = "lenses")]
 pub mod lenses;
+#[cfg(feature = "link")]
+pub mod link;
 #[cfg(feature = "metadata")]
 pub mod metadata;
 #[cfg(feature = "projection")]

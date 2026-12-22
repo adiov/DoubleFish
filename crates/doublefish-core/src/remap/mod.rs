@@ -15,6 +15,7 @@
 use std::fmt;
 
 pub mod bicubic_kernel;
+pub mod float_rgba;
 pub mod frame_resampler;
 #[cfg(feature = "gpu")]
 pub mod gpu_projectors;

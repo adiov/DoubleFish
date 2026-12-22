@@ -16,8 +16,8 @@ use doublefish_core::corrections::{
     automatic_parallax, mp4_stabilization_luma, stabilization_luma, AutomaticParallaxResult, ParallaxSearchQuality,
     StabilizationDetectionMode, StabilizationStrength,
 };
-use doublefish_core::ffmpeg::preview_renderer;
-use doublefish_core::support::base64_encode;
+use doublefish_core::ffmpeg::recording_frame_count;
+use doublefish_core::support::{base64_decode, base64_encode, pack_rotations, unpack_rotations_with_cancellation};
 use doublefish_core::{CancellationToken, TimeSpan};
 
 use crate::clip_edits::{double, to_hex_string};
@@ -701,38 +701,6 @@ impl TrackedAnalysis {
 
 // ---- the portable stabilization bundle ---------------------------------------------------------
 
-/// The bytes of a Base64 text with padding, as `System.Text.Json` reads a `byte[]`.
-pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    let bytes = text.as_bytes();
-    if bytes.len() % 4 != 0 {
-        return None;
-    }
-    let padding = bytes.iter().rev().take_while(|byte| **byte == b'=').count();
-    if padding > 2 {
-        return None;
-    }
-    let mut decoded = Vec::with_capacity(bytes.len() / 4 * 3);
-    for (index, chunk) in bytes.chunks_exact(4).enumerate() {
-        let last = (index + 1) * 4 == bytes.len();
-        let mut group = 0_u32;
-        for (position, byte) in chunk.iter().enumerate() {
-            let value = match byte {
-                b'A'..=b'Z' => byte - b'A',
-                b'a'..=b'z' => byte - b'a' + 26,
-                b'0'..=b'9' => byte - b'0' + 52,
-                b'+' => 62,
-                b'/' => 63,
-                b'=' if last && position >= 4 - padding => 0,
-                _ => return None,
-            };
-            group = group << 6 | u32::from(value);
-        }
-        let kept = if last { 3 - padding } else { 3 };
-        decoded.extend_from_slice(&group.to_be_bytes()[1..1 + kept]);
-    }
-    Some(decoded)
-}
-
 fn check_canceled(cancellation: &CancellationToken) -> Result<(), String> {
     if cancellation.is_cancellation_requested() { Err(CANCELED.to_owned()) } else { Ok(()) }
 }
@@ -740,42 +708,13 @@ fn check_canceled(cancellation: &CancellationToken) -> Result<(), String> {
 /// `ReadPortableStabilizationFrameCount`: the number of pictures the stored rotations must cover.
 pub fn read_portable_stabilization_frame_count(media: &MediaInfo, cancellation: &CancellationToken) -> Result<Option<i64>, String> {
     check_canceled(cancellation)?;
-    if !preview_renderer::is_cinema_raw(media) {
-        return Ok(media.reported_video_frame_count.filter(|_| media.has_matching_video_frame_rates).map(i64::from));
-    }
-    // `CrxFormatException` in the C#: a file that is not a complete recording has no count.
-    Ok(doublefish_crx::CrmFile::open_with(&media.path, true).ok().map(|file| i64::from(file.frame_count())))
-}
-
-/// `Pack`: yaw, pitch and roll of every frame as little-endian doubles, each followed by the
-/// lens-mask rotation when the path has one.
-fn pack(path: &StabilizationPath, cancellation: &CancellationToken) -> Result<Vec<u8>, String> {
-    let has_mask = path.get_mask_correction(0).map_err(|error| error.to_string())?.is_some();
-    let frames = path.frame_count() as usize;
-    let mut payload = Vec::with_capacity(frames * ROTATION_BYTES * if has_mask { 2 } else { 1 });
-    let mut write = |rotation: Rotation| {
-        payload.extend_from_slice(&rotation.yaw_degrees.to_le_bytes());
-        payload.extend_from_slice(&rotation.pitch_degrees.to_le_bytes());
-        payload.extend_from_slice(&rotation.roll_degrees.to_le_bytes());
-    };
-    for frame in 0..frames as i64 {
-        if frame & 4095 == 0 {
-            check_canceled(cancellation)?;
-        }
-        write(path.get_correction(frame).map_err(|error| error.to_string())?);
-        if has_mask {
-            if let Some(mask) = path.get_mask_correction(frame).map_err(|error| error.to_string())? {
-                write(mask);
-            }
-        }
-    }
-    Ok(payload)
+    Ok(recording_frame_count(media))
 }
 
 /// The SHA-256 of a path's rotations as the portable bundle packs them; printed by the check run
 /// to compare a path with what the C# reads from the same file.
 pub fn path_sha256(path: &StabilizationPath) -> String {
-    pack(path, &CancellationToken::none()).map_or_else(|error| error, |payload| to_hex_string(&Sha256::digest(&payload)))
+    pack_rotations(path, &CancellationToken::none()).map_or_else(|error| error, |payload| to_hex_string(&Sha256::digest(&payload)))
 }
 
 /// `CapturePortableStabilization`: the bundle of a `.doublefish.json` file, or `None` when the
@@ -798,7 +737,7 @@ pub fn capture_portable_stabilization(
     let mut paths = Map::new();
     for (key, path) in [("Standard", &analysis.paths.standard), ("PrioritizeStability", &analysis.paths.prioritize_stability)] {
         if let Some(path) = path {
-            paths.insert(key.into(), Value::from(base64_encode(&pack(path, cancellation)?)));
+            paths.insert(key.into(), Value::from(base64_encode(&pack_rotations(path, cancellation)?)));
         }
     }
     let mut bundle = Map::new();
@@ -838,29 +777,7 @@ pub fn read_portable_stabilization(
     for (key, payload) in object.get("Paths").and_then(Value::as_object).ok_or_else(invalid)? {
         let payload = payload.as_str().and_then(base64_decode).ok_or_else(invalid)?;
         let has_mask = payload.len() != frame_count * ROTATION_BYTES;
-        if payload.len() != frame_count * ROTATION_BYTES * if has_mask { 2 } else { 1 } {
-            return Err("The stabilization data length does not match its frame count.".to_owned());
-        }
-        let mut values = payload.chunks_exact(8).map(|bytes| f64::from_le_bytes(bytes.try_into().unwrap_or([0; 8])));
-        let mut read = || -> Result<Rotation, String> {
-            let (yaw, pitch, roll) = (values.next().unwrap_or(f64::NAN), values.next().unwrap_or(f64::NAN), values.next().unwrap_or(f64::NAN));
-            if !yaw.is_finite() || !pitch.is_finite() || !roll.is_finite() || yaw.abs() > 180.000001 || pitch.abs() > 90.000001 || roll.abs() > 180.000001 {
-                return Err("The stabilization data contain an invalid rotation.".to_owned());
-            }
-            Ok(Rotation::new(yaw, pitch, roll))
-        };
-        let mut picture = Vec::with_capacity(frame_count);
-        let mut mask = has_mask.then(|| Vec::with_capacity(frame_count));
-        for frame in 0..frame_count {
-            if frame & 4095 == 0 {
-                check_canceled(cancellation)?;
-            }
-            picture.push(read()?);
-            if let Some(mask) = &mut mask {
-                mask.push(read()?);
-            }
-        }
-        let path = StabilizationPath::new(0, &picture, mask.as_deref()).map_err(|error| error.to_string())?;
+        let path = unpack_rotations_with_cancellation(0, provenance.frame_count, has_mask, &payload, cancellation)?;
         match key.as_str() {
             "Standard" | "0" => paths.standard = Some(path),
             "PrioritizeStability" | "1" => paths.prioritize_stability = Some(path),
@@ -963,17 +880,6 @@ pub mod tests {
         }
         assert_eq!(time_span_to_json(None), Value::Null);
         assert_eq!(time_span_from_json(Some(&Value::from(3))), Err(()));
-    }
-
-    #[test]
-    fn base64_is_the_dotnet_one() {
-        for (bytes, text) in [(&b""[..], ""), (b"A", "QQ=="), (b"AB", "QUI="), (b"ABC", "QUJD"), (&[1, 2, 3, 255][..], "AQID/w==")] {
-            assert_eq!(base64_encode(bytes), text);
-            assert_eq!(base64_decode(text).as_deref(), Some(bytes));
-        }
-        assert_eq!(base64_decode("QQ="), None);
-        assert_eq!(base64_decode("Q=Q="), None);
-        assert_eq!(base64_decode("QUJD===="), None);
     }
 
     #[test]

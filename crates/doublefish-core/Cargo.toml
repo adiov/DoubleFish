@@ -23,6 +23,7 @@ default = [
     "ffmpeg",
     "imaging",
     "lenses",
+    "link",
     "metadata",
     "projection",
     "remap",
@@ -43,6 +44,7 @@ color = ["api", "calibration", "dep:sha2"]
 corrections = ["api", "calibration", "color", "ffmpeg", "lenses", "metadata", "projection", "remap", "timing", "dep:doublefish-crx", "dep:doublefish-stabilizer"]
 ffmpeg = ["api", "calibration", "color", "imaging", "lenses", "metadata", "projection", "remap", "sink", "timing", "dep:doublefish-crx", "dep:serde_json"]
 lenses = ["api"]
+link = ["api", "remap", "dep:serde_json", "serde_json/float_roundtrip"]
 remap = ["api", "calibration", "lenses", "projection"]
 sink = []
 

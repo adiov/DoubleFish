@@ -39,6 +39,7 @@ mod field_values;
 mod headset;
 mod headset_audio;
 mod headset_encoder;
+mod installer;
 mod jobs;
 mod library;
 mod library_ui;
@@ -52,6 +53,7 @@ mod preferences;
 mod preview;
 mod raw_development;
 mod raw_ui;
+mod resolve_link;
 mod saved_analysis;
 mod session;
 mod smoke;
@@ -71,6 +73,16 @@ pub fn data_folder_override() -> Option<&'static std::path::Path> {
 
 fn main() {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    // The elevated helper accepts only its exact command, before any arguments
+    // can be consumed by the ordinary window and test modes.
+    if let Some(result) = installer::handle_command(&arguments) {
+        if let Err(message) = result {
+            eprintln!("DoubleFish: {message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let register_location = resolve_link::should_register(&arguments);
     if let Some(index) = arguments.iter().position(|argument| argument == "--data-folder") {
         if index + 1 < arguments.len() {
             let folder = arguments.remove(index + 1);
@@ -203,8 +215,14 @@ fn main() {
             let preferences = if persist { preferences::AppPreferences::load() } else { preferences::AppPreferences::default() };
             let mut state = app::AppState::new(Some(creation.egui_ctx.clone()), preferences);
             state.persist_preferences = persist;
+            state.update_resolve_links = persist;
             if persist {
                 state.clip_edits.use_data_folder();
+                if register_location {
+                    if let Err(message) = resolve_link::register_app() {
+                        state.set_status(format!("Couldn’t register DoubleFish for Resolve. {message}"));
+                    }
+                }
                 updates::check_on_launch(&state.jobs.emitter);
             }
             if let Some(folder) = data_folder_override() {

@@ -4,8 +4,8 @@
 //! VR180 file.
 
 use doublefish_core::api::{
-    AudioMode, EncoderOptions, ExportProgress, ExportRequest, MediaInfo, ProjectionMode, RateControlMode, TheaterCrop,
-    TheaterDisplayMode, TrimRange, VideoCodec, VideoOutputLayout,
+    AudioMode, ConversionSettings, EncoderOptions, ExportProgress, ExportRequest, MediaInfo, ProjectionMode,
+    RateControlMode, TheaterCrop, TheaterDisplayMode, TrimRange, VideoCodec, VideoOutputLayout,
 };
 use doublefish_core::ffmpeg::{exporter, media_probe};
 use doublefish_core::support::dotnet_path;
@@ -21,8 +21,8 @@ use crate::exit_codes;
 use crate::{CliError, Result};
 
 const CODEC: &str = "--codec";
-const LAYOUT: &str = "--layout";
-const THEATER_CROP_OPTION: &str = "--theater-crop";
+pub(super) const LAYOUT: &str = "--layout";
+pub(super) const THEATER_CROP_OPTION: &str = "--theater-crop";
 const THEATER_MODE_OPTION: &str = "--theater-mode";
 const NEURAL_UPSCALE: &str = "--neural-upscale";
 const HEVC_444: &str = "--hevc-444";
@@ -34,7 +34,7 @@ const AUDIO: &str = "--audio";
 const TRIM_IN: &str = "--in";
 const TRIM_OUT: &str = "--out";
 const NO_METADATA: &str = "--no-metadata";
-const OVERWRITE: &str = "--overwrite";
+pub(super) const OVERWRITE: &str = "--overwrite";
 
 const OWN_VALUE_OPTION_NAMES: [&str; 11] =
     [CODEC, LAYOUT, THEATER_CROP_OPTION, THEATER_MODE_OPTION, QUALITY, BITRATE, SPEED, BIT_DEPTH, AUDIO, TRIM_IN, TRIM_OUT];
@@ -126,22 +126,7 @@ pub(crate) fn build_request<Argument: AsRef<str>>(
         cancellation_token,
     )?;
     settings.trim = trim;
-    if settings.is_single_fisheye && arguments.get_value(LAYOUT).is_none() {
-        layout = VideoOutputLayout::Mono180;
-    }
-
-    if layout.is_theater() {
-        if arguments.get_value(conversion_options::PROJECTION).is_none() {
-            settings.projection = ProjectionMode::Precise;
-        }
-
-        if arguments.get_value(conversion_options::EYE_SIZE).is_none() {
-            settings.output_eye_size_pixels = 1920;
-        }
-    } else if arguments.get_value(conversion_options::EYE_SIZE).is_none() {
-        settings.output_eye_size_pixels =
-            if use_neural_upscale { 4096 } else { ExportRequest::recommend_output_eye_size_pixels(&source, &settings) };
-    }
+    apply_layout_defaults(&arguments, &source, &mut layout, &mut settings, use_neural_upscale);
 
     let encoder = read_encoder_options(&arguments, &source)?;
     if (use_neural_upscale || encoder.codec == VideoCodec::DpxSequence)
@@ -161,7 +146,33 @@ pub(crate) fn build_request<Argument: AsRef<str>>(
     Ok((request, source))
 }
 
-fn read_layout(arguments: &ParsedArguments) -> Result<VideoOutputLayout> {
+/// Use the same layout, projection and natural eye size for an export and a Resolve link.
+pub(super) fn apply_layout_defaults(
+    arguments: &ParsedArguments,
+    source: &MediaInfo,
+    layout: &mut VideoOutputLayout,
+    settings: &mut ConversionSettings,
+    use_neural_upscale: bool,
+) {
+    if settings.is_single_fisheye && arguments.get_value(LAYOUT).is_none() {
+        *layout = VideoOutputLayout::Mono180;
+    }
+
+    if layout.is_theater() && arguments.get_value(conversion_options::PROJECTION).is_none() {
+        settings.projection = ProjectionMode::Precise;
+    }
+    if arguments.get_value(conversion_options::EYE_SIZE).is_none() {
+        settings.output_eye_size_pixels = if layout.is_theater() {
+            1920
+        } else if use_neural_upscale {
+            4096
+        } else {
+            ExportRequest::recommend_output_eye_size_pixels(source, settings)
+        };
+    }
+}
+
+pub(super) fn read_layout(arguments: &ParsedArguments) -> Result<VideoOutputLayout> {
     match arguments.get_value(LAYOUT).map(str::to_lowercase).as_deref() {
         None | Some("3d180") => Ok(VideoOutputLayout::Stereo180),
         Some("3d360") => Ok(VideoOutputLayout::Stereo360),
@@ -175,7 +186,7 @@ fn read_layout(arguments: &ParsedArguments) -> Result<VideoOutputLayout> {
     }
 }
 
-fn read_theater_crop(arguments: &ParsedArguments, layout: VideoOutputLayout) -> Result<TheaterCrop> {
+pub(super) fn read_theater_crop(arguments: &ParsedArguments, layout: VideoOutputLayout) -> Result<TheaterCrop> {
     let crop = arguments.get_value(THEATER_CROP_OPTION);
     if crop.is_some() && !layout.is_theater() {
         return Err(CliError::usage(format!("{THEATER_CROP_OPTION} requires a Theater layout.")));

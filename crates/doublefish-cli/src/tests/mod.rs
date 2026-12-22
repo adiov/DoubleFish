@@ -19,3 +19,4 @@ mod video_parallax_cli_tests;
 
 // Not ports: what the port added (console text forms, the values of .NET formats).
 mod port_tests;
+mod link_command_tests;
