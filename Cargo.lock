@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "doublefish-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cpal",
  "doublefish-cli",
@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "doublefish-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "doublefish-core",
  "same-file",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "doublefish-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "doublefish-crx",
  "doublefish-gpu",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "doublefish-crx"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "doublefish-gpu"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ash",
  "bytemuck",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "doublefish-ofx"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "doublefish-core",
  "rayon",
@@ -614,11 +614,11 @@ dependencies = [
 
 [[package]]
 name = "doublefish-rawpipeline"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "doublefish-stabilizer"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "downcast-rs"
