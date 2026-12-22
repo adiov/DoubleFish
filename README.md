@@ -19,11 +19,11 @@ Try the **RF-S3.9mm Original Clip** from [Canon’s sample page](https://app.ssw
 
 ## Install
 
-1. Install FFmpeg. On Windows, use [Gyan’s full build](https://www.gyan.dev/ffmpeg/builds/). On macOS, run [`brew install ffmpeg`](https://formulae.brew.sh/formula/ffmpeg).
-2. Download DoubleFish for Windows x64 or Apple silicon from [Releases](https://github.com/adiov/DoubleFish/releases) and extract the ZIP.
-3. Open `doublefish-app.exe` on Windows or `DoubleFish.app` on macOS.
+1. Download DoubleFish for Windows x64 or Apple silicon from [Releases](https://github.com/adiov/DoubleFish/releases) and extract the ZIP.
+2. Open `doublefish-app.exe` on Windows or `DoubleFish.app` on macOS.
+3. If prompted for FFmpeg, select **Install with Homebrew** on a Mac with Homebrew, or **Download and install** for a copy managed by DoubleFish. To use an existing installation, select **Choose folder…** and locate the folder containing both `ffmpeg` and `ffprobe`.
 
-If DoubleFish cannot find FFmpeg, select the folder containing `ffmpeg` and `ffprobe` under **Tools → FFmpeg**.
+**Tools → FFmpeg** shows the active installation and its version when available. Use the original installer or package manager to update or remove an external copy. See the [FFmpeg guide](https://github.com/adiov/DoubleFish/blob/main/docs/guide.md#ffmpeg) for setup options.
 
 The Windows build is unsigned and the macOS build is unnotarized. After verifying the download, follow your system’s per-app instructions or build locally. [Windows SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [macOS Gatekeeper](https://support.apple.com/en-us/102445)
 
@@ -46,6 +46,8 @@ Build from the clone with PowerShell 7.4 or newer.
 pwsh -File tools/release/Build-DoubleFish.ps1
 cargo run --release --locked -p doublefish-app
 ```
+
+For testing and packaging, put `ffmpeg` and `ffprobe` on your `PATH`. On Windows, use the `bin` folder from [Gyan’s full build](https://www.gyan.dev/ffmpeg/builds/). On macOS, run [`brew install ffmpeg`](https://formulae.brew.sh/formula/ffmpeg).
 
 Run the workspace tests with `cargo test --workspace --release --locked`. See the [guide](https://github.com/adiov/DoubleFish/blob/main/docs/guide.md#running-tests) for optional tests that use camera footage and reference data.
 

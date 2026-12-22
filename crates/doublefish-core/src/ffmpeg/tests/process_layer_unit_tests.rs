@@ -210,8 +210,14 @@ mod ffmpeg_locator_tests {
     #[test]
     fn explicit_directory_with_both_tools_wins_over_everything_else() {
         let folder = TestFolder::new();
-        std::fs::write(folder.path_of(ffmpeg_locator::FFMPEG_FILE_NAME), "").unwrap();
-        std::fs::write(folder.path_of(ffmpeg_locator::FFPROBE_FILE_NAME), "").unwrap();
+        for name in [ffmpeg_locator::FFMPEG_FILE_NAME, ffmpeg_locator::FFPROBE_FILE_NAME] {
+            std::fs::write(folder.path_of(name), "").unwrap();
+            #[cfg(target_os = "macos")]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(folder.path_of(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
 
         let tools = ffmpeg_locator::try_locate(Some(&folder.text()));
 

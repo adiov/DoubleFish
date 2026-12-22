@@ -34,6 +34,7 @@ mod corrections_ui;
 mod desktop_mcp;
 mod export_panel;
 mod export_queue;
+mod ffmpeg_setup;
 mod field_values;
 mod headset;
 mod headset_audio;
@@ -210,6 +211,9 @@ fn main() {
                 state.clip_edits.use_folder(folder);
             }
             menus::initialize_raw_colour(&mut state);
+            if persist && mcp_window.is_none() {
+                state.ffmpeg_setup.prompt_if_missing();
+            }
             if let Some(ready) = mcp_window {
                 let _ = ready.send(state.jobs.emitter.clone());
             }

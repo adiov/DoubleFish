@@ -104,14 +104,7 @@ fn ffmpeg_menu(ui: &mut egui::Ui, state: &mut AppState) {
     if !custom {
         ffmpeg_installation::set_explicit_directory(None);
     }
-    let automatic = if custom {
-        "Automatic"
-    } else if tools.is_none() {
-        "Automatic (FFmpeg not found)"
-    } else {
-        "Automatic (detected)"
-    };
-    let mut response = ui.radio(!custom, automatic);
+    let mut response = ui.radio(!custom, "Automatic");
     if let Some(folder) = tools.as_ref().filter(|_| !custom).and_then(|tools| parent_folder(&tools.ffmpeg_path)) {
         response = response.on_hover_text(folder);
     }
@@ -125,19 +118,25 @@ fn ffmpeg_menu(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if response.clicked() {
         ui.close();
-        let (ffmpeg, ffprobe) = if cfg!(windows) { ("ffmpeg.exe", "ffprobe.exe") } else { ("ffmpeg", "ffprobe") };
-        let mut dialog = rfd::FileDialog::new().set_title(format!("Choose the folder containing {ffmpeg} and {ffprobe}"));
-        if let Some(folder) = ffmpeg_installation::explicit_directory() {
-            dialog = dialog.set_directory(folder);
-        }
-        if let Some(folder) = dialog.pick_folder() {
-            if folder.join(ffmpeg).is_file() && folder.join(ffprobe).is_file() {
-                set_ffmpeg_folder(state, Some(folder.to_string_lossy().into_owned()));
-            } else {
-                state.set_status(format!("Choose a folder containing both {ffmpeg} and {ffprobe}."));
-            }
+        if let Err(message) = choose_ffmpeg_folder(state) {
+            state.set_status(message);
         }
     }
+    crate::ffmpeg_setup::menu(ui, state, tools.as_ref());
+}
+
+pub fn choose_ffmpeg_folder(state: &mut AppState) -> Result<bool, String> {
+    let (ffmpeg, ffprobe) = if cfg!(windows) { ("ffmpeg.exe", "ffprobe.exe") } else { ("ffmpeg", "ffprobe") };
+    let mut dialog = rfd::FileDialog::new().set_title(format!("Choose the folder containing {ffmpeg} and {ffprobe}"));
+    if let Some(folder) = ffmpeg_installation::explicit_directory() {
+        dialog = dialog.set_directory(folder);
+    }
+    let Some(folder) = dialog.pick_folder() else { return Ok(false) };
+    if !ffmpeg_installation::contains_tools(&folder) {
+        return Err(format!("Choose a folder containing both {ffmpeg} and {ffprobe} executables."));
+    }
+    set_ffmpeg_folder(state, Some(folder.to_string_lossy().into_owned()));
+    Ok(true)
 }
 
 /// `SetFFmpegFolder`.
@@ -154,10 +153,10 @@ fn set_ffmpeg_folder(state: &mut AppState, folder: Option<String>) {
                 ffmpeg_installation::set_explicit_directory(None);
             }
             state.set_status(format!("Using FFmpeg from {}", parent_folder(&tools.ffmpeg_path).unwrap_or_default()));
+            state.ffmpeg_changed();
         }
     }
     state.save_preferences();
-    state.schedule_preview();
 }
 
 /// `InitializeRawColour`: applies the saved RAW colour source at start.

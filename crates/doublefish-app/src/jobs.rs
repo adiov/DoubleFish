@@ -22,6 +22,7 @@ pub enum DetectedCircles {
 /// result of work it has since replaced.
 pub enum AppEvent {
     UpdateAvailable(crate::updates::Release),
+    FFmpegSetup(crate::ffmpeg_setup::Event),
     ClipOpened { generation: u64, path: String, result: Result<Box<OpenedClip>, AppError> },
     Preview { generation: u64, spherical: bool, result: Result<DisplayPicture, AppError> },
     Playback { generation: u64, spherical: bool, event: PlaybackEvent },

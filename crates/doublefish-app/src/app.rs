@@ -69,6 +69,7 @@ pub struct AppState {
     pub status: String,
     pub status_tooltip: Option<String>,
     pub update: Option<crate::updates::Release>,
+    pub ffmpeg_setup: crate::ffmpeg_setup::Setup,
 
     pub library: Library,
     pub session: Option<ClipSession>,
@@ -155,6 +156,7 @@ impl AppState {
             status: String::new(),
             status_tooltip: None,
             update: None,
+            ffmpeg_setup: Default::default(),
             library,
             session: None,
             clip_details: String::new(),
@@ -258,6 +260,19 @@ impl AppState {
     /// `LoadMediaSelectionAsync`: files or one folder, from the dialog or dropped on the window.
     pub fn open_paths(&mut self, paths: Vec<String>) {
         crate::library::load_media_selection(self, paths);
+    }
+
+    /// Retry a recording and thumbnails that failed before FFmpeg was available.
+    /// Keep a successfully opened session and all its edits in place.
+    pub fn ffmpeg_changed(&mut self) {
+        self.library.thumbnails.retain(|_, thumbnail| matches!(thumbnail, crate::library::Thumbnail::Ready(_)));
+        if self.session.is_none() {
+            if let Some(path) = self.library.selected.clone() {
+                self.load_clip(&path);
+            }
+        } else {
+            self.schedule_preview();
+        }
     }
 
     /// `OpenFolder`: lists the folder's media; opens `select`, or the open or first clip when `None`.
@@ -940,6 +955,7 @@ impl AppState {
     fn handle_event(&mut self, event: AppEvent) {
         match event {
             AppEvent::UpdateAvailable(release) => self.update = Some(release),
+            AppEvent::FFmpegSetup(event) => crate::ffmpeg_setup::handle_event(self, event),
             AppEvent::ClipOpened { generation, path, result } => {
                 if self.opening.as_ref().is_some_and(|(current, _)| *current == generation) {
                     self.opening = None;
@@ -1016,9 +1032,12 @@ impl AppState {
         preferences.quick_raw_development = Some(preferences.quick_raw_development.unwrap_or(false));
         preferences.raw_preview_scale = Some(self.view.raw_scale as i32);
         preferences.r5c_video_export = self.export.capture_r5c_video_export_preferences();
-        preferences.working_folder = self.library.working_folder.clone();
-        preferences.active_folder_clip =
-            self.library.working_folder.as_ref().and(self.session.as_ref().map(|session| session.clip.media.path.clone()));
+        // The first-run FFmpeg dialog can save a folder choice before the library is restored.
+        if !self.ffmpeg_setup.waiting_to_open() {
+            preferences.working_folder = self.library.working_folder.clone();
+            preferences.active_folder_clip =
+                self.library.working_folder.as_ref().and(self.session.as_ref().map(|session| session.clip.media.path.clone()));
+        }
         preferences.media_filter = self.library.media_filter;
         preferences.lens_filter = self.library.lens_filter;
         preferences.compact_media_list = self.library.compact;
@@ -1033,6 +1052,9 @@ impl AppState {
 
     /// `OnClosing`. Returns true when the window may close now.
     pub fn close_requested(&mut self) -> bool {
+        if self.ffmpeg_setup.cancel_on_close() {
+            return false;
+        }
         if self.allow_close {
             return true;
         }

@@ -111,4 +111,4 @@ jobs:
           }
           Set-Content -LiteralPath dist/SHA256SUMS -Value $checksums -Encoding utf8NoBOM
           $uploads = @($archives | ForEach-Object { "dist/$_" }) + 'dist/SHA256SUMS'
-          gh release create $env:GITHUB_REF_NAME --verify-tag --draft --title "DoubleFish $env:GITHUB_REF_NAME" --notes 'Windows build is unsigned. The Apple silicon build is ad-hoc signed and unnotarized. Install FFmpeg separately and verify the download against SHA256SUMS.' @uploads
+          gh release create $env:GITHUB_REF_NAME --verify-tag --draft --title "DoubleFish $env:GITHUB_REF_NAME" --notes 'Windows build is unsigned. The Apple silicon build is ad-hoc signed and unnotarized. Verify the DoubleFish ZIP against SHA256SUMS. If prompted for FFmpeg, install with Homebrew on macOS when available, download a DoubleFish-managed copy or choose an existing folder. Tools → FFmpeg shows the active installation.' @uploads

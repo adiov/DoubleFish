@@ -16,6 +16,24 @@
 
 ## Getting started
 
+### FFmpeg
+
+DoubleFish uses `ffmpeg` and `ffprobe` to read, preview and export media. **Tools → FFmpeg** shows the active installation and its version when available. If an external copy is active, DoubleFish hides its install, update and removal controls. Manage that copy with the original installer or package manager.
+
+If DoubleFish can’t find both tools at startup, choose how to set them up. You can also select **Later** and return to **Tools → FFmpeg**.
+
+- **Choose folder…** selects an existing folder containing both tools.
+- **Install with Homebrew** runs [`brew install ffmpeg`](https://formulae.brew.sh/formula/ffmpeg) on a Mac with Homebrew installed. Homebrew manages this copy, including updates and removal.
+- **Download and install** saves a copy for your user account. If the app offers Homebrew first, select **Use DoubleFish download…** to reach this option.
+
+The direct download uses FFmpeg 9.1 from [Gyan](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) on Windows (75 MB) or [Martin Riedl](https://ffmpeg.martin-riedl.de/) on Apple silicon (57 MB). DoubleFish verifies each archive against its built-in SHA-256 checksum before extraction, then checks the tools’ versions, codecs and filters.
+
+The app and CLI share this download in `%LOCALAPPDATA%\DoubleFish\ffmpeg` on Windows or `~/Library/Application Support/DoubleFish/ffmpeg` on macOS. It requires no administrator privileges and leaves your `PATH` unchanged.
+
+When the DoubleFish download is active, **Tools → FFmpeg → Check for updates** compares it with the version tested for this DoubleFish release. Choose **Reinstall…** to repair it or **Remove downloaded FFmpeg…** to remove only that copy. If a tool goes missing and no other installation is available, the menu offers to install FFmpeg again or remove the incomplete download.
+
+### Open a recording
+
 Open a recording with **Open file…**, drag it into the window or open a folder to browse several clips. To follow along with the screenshots, try the **RF-S3.9mm Original Clip** from [Canon’s sample page](https://app.ssw.imaging-saas.canon/app/en/vru.html).
 
 Switch between **Original** to see the image as recorded and **Projected** to see how it will look after conversion.
@@ -162,6 +180,8 @@ DoubleFish can upscale supported 4K MP4 recordings to 8K stereoscopic 180° or 3
 
 Choose **Precise** projection and 4096 pixels per eye. Upscaling requires FFmpeg with libplacebo support and a Vulkan-capable GPU. It is unavailable for DPX image sequences.
 
+On macOS, both Homebrew’s standard `ffmpeg` and the DoubleFish download lack libplacebo. Homebrew’s [`ffmpeg-full`](https://formulae.brew.sh/formula/ffmpeg-full) includes libplacebo, but 2× neural upscaling still requires working Vulkan support. If both builds are installed, use **Tools → FFmpeg → Choose folder…** to select `/opt/homebrew/opt/ffmpeg-full/bin` on a standard Apple silicon installation.
+
 ### Exporting multiple clips
 
 Choose **Export multiple…** to select several recordings and a destination folder. Each clip keeps its own layout, corrections and trim.
@@ -171,6 +191,12 @@ If the selection includes both VR and Theater footage, you can configure their o
 ## Command-line interface
 
 The release ZIP includes `doublefish` alongside the desktop app.
+
+The CLI can use [FFmpeg](#ffmpeg) installed through Homebrew or downloaded by DoubleFish. To select a different folder containing both tools, pass `--ffmpeg-dir` to the CLI or set `DOUBLEFISH_FFMPEG_DIR`. The app’s **Choose folder…** setting applies only to the app.
+
+DoubleFish checks the selected folder first, then `DOUBLEFISH_FFMPEG_DIR`, the executable’s folder and its `ffmpeg` subfolder, the DoubleFish download and `PATH`. It skips folders missing either tool.
+
+On macOS, DoubleFish then checks `bin`, `opt/ffmpeg/bin` and `opt/ffmpeg-full/bin` under the Homebrew prefix. This helps the app find FFmpeg when you launch it from Finder without your shell’s `PATH`.
 
 The examples below assume the executable is on your `PATH`. From the extracted folder, use `.\doublefish.exe` in PowerShell or `./doublefish` on macOS.
 
@@ -341,10 +367,22 @@ Both servers communicate over standard input and output.
 
 ## Running tests
 
-Run the workspace tests from the repository root.
+Put `ffmpeg` and `ffprobe` on your `PATH` for tests that invoke the tools directly. Run the workspace tests from the repository root.
 
 ```sh
 cargo test --workspace --release --locked
+```
+
+To check the version and ownership shown in the menu, run this test with an external FFmpeg installation active. On macOS it expects Homebrew and uses a stand-in for the install command, leaving your packages unchanged.
+
+```sh
+cargo test --release --locked -p doublefish-app -- --ignored --exact ffmpeg_setup::tests::external_installation --nocapture
+```
+
+To test the direct download on Windows x64 or Apple silicon, run the following separately. It downloads the pinned build twice in a temporary user profile to check installation, cancellation, reinstallation and removal. This test leaves Homebrew untouched.
+
+```sh
+cargo test --release --locked -p doublefish-app -- --ignored --exact ffmpeg_setup::tests::live_install
 ```
 
 Some integration tests use camera originals or reference data stored outside the source tree.

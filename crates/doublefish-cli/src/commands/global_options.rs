@@ -17,7 +17,7 @@ pub const FFMPEG_DIRECTORY: &str = "--ffmpeg-dir";
 pub const RAW_TABLES: &str = "--raw-tables";
 
 /// Passes `--ffmpeg-dir` and `--raw-tables` on to the engine. Without `--ffmpeg-dir` the engine's
-/// own search applies (DOUBLEFISH_FFMPEG_DIR, the program folder, PATH). Without `--raw-tables`
+/// own search applies (DOUBLEFISH_FFMPEG_DIR, program folder, managed tools, PATH). Without `--raw-tables`
 /// the engine uses the installed EOS VR Utility's tables when they verify, then the DoubleFish
 /// model, then its formulas.
 pub fn apply(arguments: &ParsedArguments) -> Result<()> {

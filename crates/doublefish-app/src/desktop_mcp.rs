@@ -308,7 +308,7 @@ impl Action {
         if let Some(message) = confirmation(state) {
             return Err(format!("DoubleFish is waiting for a response in the window. {message}"));
         }
-        if state.closing || state.batch.is_preparing() || state.batch.picker.is_some() || state.library.is_reading_folder() {
+        if state.closing || state.ffmpeg_setup.visible() || state.batch.is_preparing() || state.batch.picker.is_some() || state.library.is_reading_folder() {
             return Err("The editor is busy. Check desktop_state before retrying.".into());
         }
         if let Self::Open(path) = self {

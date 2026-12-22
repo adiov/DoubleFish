@@ -14,8 +14,11 @@ pub enum FFmpegSource {
     /// The folder the application itself runs from (or its `ffmpeg` subfolder).
     ApplicationDirectory = 2,
 
-    /// A folder listed in the `PATH` environment variable.
+    /// A folder listed in `PATH` or discovered under Homebrew on macOS.
     SystemPath = 3,
+
+    /// The pair installed by DoubleFish for the current user.
+    Managed = 4,
 }
 
 /// The two FFmpeg programs the engine runs. Both always come from the same folder so that their

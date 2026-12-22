@@ -48,6 +48,7 @@ pub mod ffmpeg_process;
 pub(crate) mod ffmpeg_progress_parser;
 pub(crate) mod ffprobe_json_parser;
 pub(crate) mod file_access_retry;
+pub mod managed;
 pub mod media_probe;
 pub(crate) mod output_color_tags;
 pub(crate) mod raw_video_output_channel;

@@ -67,7 +67,9 @@ pub struct DoubleFishApp {
 impl DoubleFishApp {
     pub fn new(creation: &eframe::CreationContext<'_>, mut state: AppState, options: WindowOptions) -> DoubleFishApp {
         apply_style(&creation.egui_ctx);
-        if options.open.is_empty() {
+        if state.ffmpeg_setup.visible() {
+            state.ffmpeg_setup.defer_open(options.open.clone());
+        } else if options.open.is_empty() {
             state.restore_last_folder();
         } else {
             state.open_paths(options.open.clone());
@@ -137,7 +139,7 @@ fn muted(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(RichText::new(text).color(MUTED));
 }
 
-fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+pub(crate) fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).color(Color32::from_rgb(0x11, 0x29, 0x23)).strong()).fill(ACCENT))
 }
 
@@ -191,7 +193,7 @@ impl DoubleFishApp {
             input.raw.dropped_files.iter().map(|file| file.path().to_string_lossy().into_owned()).filter(|path| !path.is_empty()).collect()
         });
         // Nothing is opened while a batch is prepared (`DragOver` and `Drop` of the WPF window).
-        let busy = self.state.closing || self.state.batch.is_preparing();
+        let busy = self.state.closing || self.state.ffmpeg_setup.visible() || self.state.batch.is_preparing();
         if !dropped.is_empty() && !busy {
             self.state.open_paths(dropped);
         }
@@ -1117,6 +1119,8 @@ impl DoubleFishApp {
             if let Some(answer) = confirm_dialog(ctx, &question) {
                 self.state.answer_close_question(answer);
             }
+        } else {
+            crate::ffmpeg_setup::dialog(ctx, &mut self.state);
         }
         crate::batch_ui::batch_dialog(ctx, &mut self.state);
     }

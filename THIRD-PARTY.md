@@ -7,4 +7,5 @@ Binary releases include the corresponding source and build instructions for rebu
 - [ArtCNN C4F16](https://github.com/Artoriuz/ArtCNN/releases/tag/v1.6.2) is included with its [MIT licence](crates/doublefish-core/assets/LICENSE.ArtCNN.txt).
 - The NVIDIA NVDECODE declarations carry the [NVIDIA MIT notice](crates/doublefish-core/assets/LICENSE.NvidiaNvdecode.txt).
 - The desktop app embeds fonts from `epaint_default_fonts`. Their [licence texts](licenses/fonts/) cover Hack, Ubuntu Light, Noto Emoji, and the egui icon font.
-- FFmpeg and graphics drivers are installed separately and retain their own terms.
+- DoubleFish runs [FFmpeg](https://ffmpeg.org/legal.html) and ffprobe as separate programs. The release ZIP contains neither executable. On macOS, the app can ask [Homebrew](https://formulae.brew.sh/formula/ffmpeg) to install and manage FFmpeg. Optional direct downloads come from [Gyan](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) on Windows or [Martin Riedl](https://ffmpeg.martin-riedl.de/) on macOS. These builds and their dependencies retain their own licence terms.
+- Graphics drivers are installed separately and retain their own terms.

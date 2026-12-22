@@ -4,8 +4,9 @@
 //! the user starts work.
 //!
 //! Search order: the explicit directory, then the folder named by the `DOUBLEFISH_FFMPEG_DIR`
-//! environment variable, then the application's own folder (and its `ffmpeg` subfolder), then
-//! `PATH`.
+//! environment variable, the application's own folder (and its `ffmpeg` subfolder), the
+//! per-user installation managed by DoubleFish, then `PATH`. On macOS we also check
+//! Homebrew's linked and keg-only tools when none of those locations worked.
 
 use std::sync::RwLock;
 
@@ -13,6 +14,8 @@ use crate::api::FFmpegToolPaths;
 use crate::support::dotnet_text;
 
 use super::{ffmpeg_locator, Result};
+
+pub use super::ffmpeg_locator::{contains_tools, homebrew};
 
 static EXPLICIT_DIRECTORY: RwLock<Option<String>> = RwLock::new(None);
 
