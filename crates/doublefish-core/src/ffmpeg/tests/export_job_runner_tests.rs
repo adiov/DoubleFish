@@ -510,6 +510,7 @@ fn export_cancelled_kills_ffmpeg_and_removes_the_partial_file() {
     let source = probe(&clips().silent_clip_path);
     let request = ExportRequest::new(&clips().silent_clip_path, &output_path, create_settings(None, None), h264(AudioMode::None));
     let cancellation = CancellationTokenSource::new();
+    let mut unfinished = Vec::new();
     let mut partial_file_existed_while_running = false;
     let mut reports: Vec<ExportProgress> = Vec::new();
     let mut injector = RecordingInjector::default();
@@ -522,7 +523,9 @@ fn export_cancelled_kills_ffmpeg_and_removes_the_partial_file() {
         &mut |path| injector.inject(path),
         Some(&mut |report: &ExportProgress| {
             reports.push(report.clone());
-            partial_file_existed_while_running |= find_partial_files(&output_path).len() == 1;
+            let partial_files = find_partial_files(&output_path);
+            partial_file_existed_while_running |= partial_files.len() == 1;
+            unfinished.extend(partial_files.iter().map(|path| exporter::is_unfinished_output(path)));
             cancellation.cancel();
         }),
         &cancellation.token(),
@@ -533,6 +536,7 @@ fn export_cancelled_kills_ffmpeg_and_removes_the_partial_file() {
     assert!(error.is_cancelled(), "{error:?}");
     assert!(!reports.is_empty());
     assert!(partial_file_existed_while_running, "FFmpeg should have been writing to a .partial file.");
+    assert!(unfinished.iter().all(|unfinished| *unfinished), "a file being written is an unfinished output");
     assert!(!Path::new(&output_path).exists());
 
     // The partial file could only be deleted because FFmpeg, which holds
@@ -1056,4 +1060,11 @@ fn temporary_output_path_stays_in_the_folder_and_keeps_the_extension() {
     assert!(Path::new(&first).file_name().unwrap().to_string_lossy().starts_with("my clip.partial-"));
     assert_eq!(".mov", crate::support::dotnet_path::get_extension(&first));
     assert_ne!(first, second);
+
+    // Unfinished until the export ends, however the folder is written; then the file is the user's.
+    let unfinished = export_job_runner::UnfinishedOutput::new(&first);
+    assert!(exporter::is_unfinished_output(&first) && exporter::is_unfinished_output(&first.replace("videos", "VIDEOS")));
+    assert!(!exporter::is_unfinished_output(&second) && !exporter::is_unfinished_output(output_path));
+    drop(unfinished);
+    assert!(!exporter::is_unfinished_output(&first));
 }

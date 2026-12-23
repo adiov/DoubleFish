@@ -44,6 +44,7 @@ use super::remap_plan::RemapPlan;
 use super::remap_sample::RemapSample;
 use super::rgb16_dpx_resampler::{DpxSample, Rgb16DpxProjector, Rgb16DpxResampler};
 use super::yuv_code::{self, Packing444};
+use crate::color::eye_match::EyeMatch;
 use crate::gpu::{self, GpuUse};
 use crate::projection::view_direction::angles;
 use crate::support::cmath;
@@ -165,6 +166,13 @@ impl GpuMapBuilder {
         let tables = Self::tables(size);
         let builder = MapBuilder::for_dpx_projector(projector, usize::try_from(size).ok()?, eye_count, &tables).ok()?;
         Some(Self::wrap(builder, size, eye_count, true, tables))
+    }
+
+    /// A builder that writes the raster map of the RAW viewing projector: two eyes of `size` x `size` pixels.
+    pub(crate) fn try_create_for_preview(projector: &doublefish_gpu::PreviewProjector<'static>, size: i32) -> Option<GpuMapBuilder> {
+        let tables = Self::tables(size);
+        let builder = MapBuilder::for_preview_projector(projector, usize::try_from(size).ok()?, 2, &tables).ok()?;
+        Some(Self::wrap(builder, size, 2, true, tables))
     }
 
     /// Pixels of the last built map that the processor computed itself.
@@ -385,6 +393,11 @@ impl FrameResampler {
 }
 
 impl GpuRgbProjector {
+    /// The projections to Y'CbCr match the right eye to the left; those to RGB leave it to the caller.
+    pub(crate) fn set_eye_match(&mut self, eye_match: EyeMatch) {
+        self.projector.set_eye_match(eye_match.gains(), self.output_width_pixels);
+    }
+
     pub(crate) fn set_yuv444_left_aligned(&mut self, left_aligned: bool) {
         self.projector.set_yuv444_left_aligned(left_aligned);
     }

@@ -10,8 +10,13 @@
 //! when it can and computes the luma there (`CudaStabilizationLuma`). With the cargo feature `gpu`
 //! the decoder does both in one call (`CinemaRawFullDevelopment::try_develop_stabilization_luma`,
 //! the kernel `stabilization_luma` of doublefish-gpu); the places are marked in
-//! [`StabilizationLuma::try_read_into`]. The device's values are the processor's for a frame the
-//! device developed (`write_luma` with `fuse_luma`).
+//! [`StabilizationLuma::try_read_into`].
+//!
+//! The C# with CUDA fuses the camera matrix and the luma weights, which gives other words than its
+//! processor path. Here the device takes the processor's arithmetic for the EOS R5 C analysis, so the
+//! motion path is the same with and without a device. The fused arithmetic is for
+//! `DOUBLEFISH_GPU_ARITHMETIC=1` only. The R5 Mark II accuracy mode stays on the processor: its
+//! calibrated Bayer preparation has no such road.
 
 use std::sync::{Arc, OnceLock};
 
@@ -28,6 +33,7 @@ use crate::api::{CalibrationSource, FactoryLensModel, MediaInfo, RawColorSpace, 
 use crate::calibration::factory_lens_defaults;
 use crate::color::colour_model::ColourModel;
 use crate::color::raw_profile_lut::RawProfileLut;
+use crate::ffmpeg::cinema_raw_full_development_session::device_arithmetic_asked;
 use crate::support::{cmath, dotnet_math};
 use crate::CancellationToken;
 
@@ -44,6 +50,8 @@ pub(crate) fn linear_bt709() -> &'static [u16] {
 pub(crate) struct StabilizationLuma {
     decoder: Box<dyn CinemaRawFullDevelopment>,
     color_transform: Arc<RawProfileLut>,
+    /// Whether the session fuses the camera matrix on the device; the luma weights follow it.
+    fuses_on_device: bool,
     width: i32,
     height: i32,
     luma: Option<Vec<f32>>,
@@ -164,18 +172,24 @@ impl StabilizationLuma {
             cancellation_token,
             choice.use_r5c_stabilization_calibration,
             choice.use_parallel_finest_bands,
+            device_arithmetic_asked(),
             sessions,
         )
     }
 
     /// The private `TryOpenAsync(MediaInfo source, RawProfileLut? transform, CancellationToken cancellationToken,
     /// bool useR5CStabilizationCalibration = false, bool useParallelFinestBands = false)`.
-    fn try_open_with(
+    ///
+    /// `fuses_on_device`: the arithmetic of the C# with CUDA, which always asks for it. A session that
+    /// asks for it develops on the processor unless `DOUBLEFISH_GPU_ARITHMETIC` is `1`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_open_with(
         source: &MediaInfo,
         transform: Option<Arc<RawProfileLut>>,
         cancellation_token: &CancellationToken,
         use_r5c_stabilization_calibration: bool,
         use_parallel_finest_bands: bool,
+        fuses_on_device: bool,
         sessions: &dyn CinemaRawSessions,
     ) -> Result<Option<StabilizationLuma>> {
         let settings = RawDevelopmentSettings::default();
@@ -188,7 +202,7 @@ impl StabilizationLuma {
             &settings,
             cancellation_token,
             &FullDevelopmentOptions {
-                fuse_cuda_camera_matrix: true,
+                fuse_cuda_camera_matrix: fuses_on_device,
                 use_r5c_stabilization_calibration,
                 use_parallel_finest_bands,
                 use_rendering_forward_for_stabilization: use_r5c_stabilization_calibration && transform.is_some(),
@@ -205,6 +219,7 @@ impl StabilizationLuma {
         Ok(Some(StabilizationLuma {
             decoder: reader,
             color_transform: transform,
+            fuses_on_device,
             width: source.width,
             height: source.height,
             luma: None,
@@ -217,6 +232,12 @@ impl StabilizationLuma {
     #[cfg(test)]
     pub(crate) fn asks_the_device_for_luma(&self) -> bool {
         self.checked_device_luma && self.device_luma
+    }
+
+    /// For tests: the device does not give the luma of any later frame.
+    #[cfg(all(test, feature = "gpu"))]
+    pub(crate) fn do_not_ask_the_device_for_luma(&mut self) {
+        (self.checked_device_luma, self.device_luma) = (true, false);
     }
 
     /// `AnalyzeR5MarkIIAccuracyAsync`.
@@ -235,6 +256,7 @@ impl StabilizationLuma {
             cancellation_token,
             false,
             false,
+            true,
             sessions,
         )?;
         let Some(mut reader) = reader else {
@@ -301,9 +323,8 @@ impl StabilizationLuma {
         // `gpu.TryRead(packedRgb, destination)`, which are one call of the decoder here. When the device does
         // not give the luma, the device luma is dropped for the rest of the clip. The C# then reuses the RGB
         // frame the device still holds (`TryRecoverDeviceFrame`); here the frame is developed once more below,
-        // with the same result. By default no frame of the analysis is developed on the device at all (it
-        // fuses the camera matrix; see `ffmpeg::cinema_raw_full_development_session`), and the decoder says so
-        // before it develops anything.
+        // with the same result. A session that fuses the camera matrix develops nothing on the device by
+        // default (see `ffmpeg::cinema_raw_full_development_session`), and the decoder says so first.
         if !self.checked_device_luma {
             let (_, stretch, pre_table) = self.color_transform.worker_tables();
             self.device_luma = !stretch && pre_table.is_none() && crate::gpu::has_selected_device();
@@ -327,7 +348,7 @@ impl StabilizationLuma {
                         self.height,
                         developed.rgb,
                         destination,
-                        developed.used_cuda,
+                        self.fuses_on_device && developed.used_cuda,
                         cancellation_token,
                     )?;
                     return Ok(true);
@@ -348,7 +369,7 @@ impl StabilizationLuma {
             self.height,
             developed.rgb,
             destination,
-            developed.used_cuda,
+            self.fuses_on_device && developed.used_cuda,
             cancellation_token,
         )?;
         Ok(true)

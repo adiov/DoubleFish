@@ -469,15 +469,17 @@ fn apply_table_equals_the_reference() {
 #[test]
 fn stabilization_luma_equals_the_reference() {
     let Some(context) = context() else { return };
-    for (case, (width, height, crop)) in shapes().into_iter().enumerate() {
+    for (case, (width, height, crop), fused) in
+        shapes().into_iter().enumerate().flat_map(|(case, shape)| [(case, shape, false), (case, shape, true)])
+    {
         let tables = Tables::new(width, height, crop, 16384, 200 + case as u64);
-        let mut developer = tables.developer(&context, false, None, None);
+        let mut developer = tables.developer(&context, fused, None, None);
         let mut random = Sequence(107 + case as u64);
         // A transfer table to 14-bit linear codes, as the analysis uses; in one case every 16-bit code.
         let linear = random.codes(HQ_TRANSFER_LENGTH, if case == 2 { 65536 } else { 16384 });
         let rgb = random.codes(3 * tables.picture(), 65536);
         let mut expected = vec![0f32; tables.picture()];
-        reference::stabilization_luma(&rgb, &tables.nodes, &linear, &mut expected, tables.picture());
+        reference::stabilization_luma(&rgb, &tables.nodes, &linear, &mut expected, tables.picture(), fused);
 
         developer.write_developed(&rgb).unwrap();
         developer.set_stabilization_tables(&tables.nodes, &linear).unwrap();
@@ -487,8 +489,8 @@ fn stabilization_luma_equals_the_reference() {
         let actual_bits: Vec<u32> = actual.iter().map(|value| value.to_bits()).collect();
         let count = differing("luma bits", &expected_bits, &actual_bits);
         let worst = expected.iter().zip(&actual).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
-        println!("stabilization luma, shape {case}: {count} of {} values differ, largest difference {worst}", expected.len());
-        assert_eq!(count, 0, "{width} x {height}");
+        println!("stabilization luma, shape {case}, fused {fused}: {count} of {} values differ, largest difference {worst}", expected.len());
+        assert_eq!(count, 0, "{width} x {height}, fused {fused}");
     }
 }
 

@@ -155,6 +155,28 @@ fn project_yuv_float_packing_equals_the_reference() {
     }
 }
 
+/// Gains over the whole range a clip can have, on codes up to the limit, and one projector whose gains change.
+#[test]
+fn project_yuv_with_matched_eyes_equals_the_reference() {
+    let Some(context) = context() else { return };
+    let matrix = bt709_matrix();
+    let packings = [None, Some(Packing444 { matrix_coefficients: 1, full_range: false }), Some(Packing444 { matrix_coefficients: 9, full_range: true })];
+    let case = case(320, 200, 50_000, 31);
+    let mut projector =
+        RgbProjector::new(&context, 320, 200, case.source.len(), &case.map, &case.weights, &matrix).unwrap();
+    for gains in [[1.0, 1.0, 1.0], [1.0 / 1.5, 1.0, 0.98], [1.5, 1.0123457, 1.25], [0.999_999_94, 0.8, 1.02]] {
+        projector.set_eye_match(gains, 400);
+        for (packed, packing) in packings.iter().flat_map(|&packing| [(false, packing), (true, packing)]) {
+            let expected = reference::project_matched_yuv(
+                &case.source, &case.map, &case.weights, &matrix, 320, 200, packed, packing, Some((gains, 400)),
+            );
+            let mut actual = vec![0u16; expected.len()];
+            projector.project_yuv(&case.source, packed, packing, &mut actual).unwrap();
+            assert_eq!(differing(&expected, &actual), 0, "gains {gains:?}, packed = {packed}, {packing:?}");
+        }
+    }
+}
+
 #[test]
 fn a_new_map_replaces_the_old_one() {
     let Some(context) = context() else { return };

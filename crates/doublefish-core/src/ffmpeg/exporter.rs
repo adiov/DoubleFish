@@ -28,6 +28,12 @@ use super::{export_job_runner, ffmpeg_installation, media_probe, precise_export,
 /// [`Error::InvalidOperation`]; the output is deleted.
 pub type ExportProgressCallback<'callback> = &'callback mut (dyn FnMut(&ExportProgress) + Send + 'callback);
 
+/// Whether `path` names a file that an export of this process is still writing. A complete file that
+/// could not get its final name is not one: it is kept for the user. Not in the C#.
+pub fn is_unfinished_output(path: &str) -> bool {
+    export_job_runner::is_unfinished_output(path)
+}
+
 /// Runs one conversion job to completion: decode, remap both eyes, apply colour, encode, then
 /// mark the file as VR180 when `EncoderOptions::inject_vr180_metadata` is set.
 ///

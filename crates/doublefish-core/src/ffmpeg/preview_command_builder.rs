@@ -132,7 +132,15 @@ pub(crate) fn build_source_frame_arguments(
         filter_graph_builder::INPUT_LABEL,
         build_rgb_conversion_filters()
     );
-    build_single_frame_arguments(input_path, time, &filter_graph, media_probe::is_jpeg_still_path(input_path))
+    let is_still_image = media_probe::is_jpeg_still_path(input_path);
+    let mut arguments = build_single_frame_arguments(input_path, time, &filter_graph, is_still_image)?;
+    // The first picture needs no other: one decoder thread gives it sooner than many that each start on
+    // a later picture, with a sixth of the memory at 8K. At any other time the pictures before it count.
+    if time <= TimeSpan::ZERO && !is_still_image {
+        let input = arguments.iter().position(|argument| argument == "-i").expect("the arguments name an input");
+        arguments.splice(input..input, ["-threads", "1"].map(str::to_string));
+    }
+    Ok(arguments)
 }
 
 pub(crate) fn build_playback_arguments(

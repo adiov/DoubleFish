@@ -648,14 +648,19 @@ pub fn apply_table(rgb: &mut [u16], nodes: &[u16], pre_table: &[u16], flags: i32
     }
 }
 
-/// Kernel `stabilizationLuma`: analysis luma of a packed RGB16 picture.
-pub fn stabilization_luma(rgb: &[u16], nodes: &[u16], linear: &[u16], luma: &mut [f32], picture_length: usize) {
+/// Kernel `stabilizationLuma`: analysis luma of a packed RGB16 picture, with the weights `fused` as in
+/// the CUDA kernel or with the products rounded as on the processor.
+pub fn stabilization_luma(rgb: &[u16], nodes: &[u16], linear: &[u16], luma: &mut [f32], picture_length: usize, fused: bool) {
     for pixel in 0..picture_length {
         let sample = &rgb[3 * pixel..3 * pixel + 3];
         let mapped = sample_raw_table(sample[0] as i32, sample[1] as i32, sample[2] as i32, nodes, false);
         let green = linear[mapped[1] as usize] as f32 * 0.7152f32;
-        let code = (linear[mapped[2] as usize] as f32)
-            .mul_add(0.0722f32, (linear[mapped[0] as usize] as f32).mul_add(0.2126f32, green)) as i32;
+        let (red, blue) = (linear[mapped[0] as usize] as f32, linear[mapped[2] as usize] as f32);
+        let code = if fused {
+            blue.mul_add(0.0722f32, red.mul_add(0.2126f32, green))
+        } else {
+            green + red * 0.2126f32 + blue * 0.0722f32
+        } as i32;
         luma[pixel] = 1.0f32.min(code as f32 / 16383.0f32);
     }
 }

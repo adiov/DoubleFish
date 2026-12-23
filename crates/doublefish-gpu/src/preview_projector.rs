@@ -67,6 +67,7 @@ impl<'a> PreviewProjector<'a> {
             width: width as u32, height: height as u32, in_plane: (width * height) as u32, out_plane: pixels as u32,
             out_elements: 3 * pixels as u32, row_stride: grid.row_stride, packed: kind, packing_matrix: output_width as u32,
             packing_full_range: 0, inv_65535: 0.0, zero: 0, packing_shift: 0,
+            eye_gains: [1.0; 3], eye_match_width: 0,
         };
         let uniform = device::buffer(context, "preview parameters", size_of::<Params>() as u64,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST)?;
@@ -86,6 +87,11 @@ impl<'a> PreviewProjector<'a> {
         }
         let module = device::shader(context, "RAW viewing projector", concat!(include_str!("project.wgsl"), include_str!("preview.wgsl")));
         Ok(Self { context, module, params: uniform, map: positions, output, readback, source_words, pixels, raster_map: kind == 0, grid, resident: None })
+    }
+
+    /// The buffer and the entries of a raster map, for a [`crate::MapBuilder`] that writes it on the device.
+    pub(crate) fn raster_map(&self) -> Option<(&'a GpuContext, &wgpu::Buffer, usize)> {
+        self.raster_map.then_some((self.context, &self.map, self.pixels))
     }
 
     /// Reuses the framebuffer and pipeline when stabilization changes the map.

@@ -23,6 +23,8 @@ use crate::calibration::factory_lens_defaults;
 use crate::color::raw_profile_lut::RawProfileLut;
 use crate::projection::filter_graph_builder;
 use crate::projection::filter_graph_purpose::FilterGraphPurpose;
+#[cfg(feature = "gpu")]
+use crate::remap::RemapEyeMapper;
 use crate::remap::{
     precise_remap_requests, rgb24_preview_map, rgb24_preview_sampler, FrameResampler, NativeFisheyePreview, RemapEyeRequest,
     RemapPlanCache, Rgb24PreviewSample, TheaterGeometry,
@@ -73,10 +75,17 @@ pub struct CinemaRawPlayback {
     try_resident_projection: bool,
     #[cfg(feature = "gpu")]
     resident_projector: Option<crate::remap::GpuRgbProjector>,
+    /// The rotations of the picture and of the mask whose map the device built for `resident_projector`.
+    /// `resampler` can then be the one of an earlier frame (`last_stabilization`).
+    #[cfg(feature = "gpu")]
+    device_map: Option<(Option<Rotation>, Option<Rotation>)>,
     #[cfg(feature = "gpu")]
     native_projector: Option<doublefish_gpu::PreviewProjector<'static>>,
     #[cfg(all(test, feature = "gpu"))]
     native_device_frames: i64,
+    /// Makes the projection of this frame fail as a lost device does.
+    #[cfg(all(test, feature = "gpu"))]
+    pub(super) fail_projection_at_frame: Option<i64>,
     #[cfg(feature = "gpu")]
     device_tail_seconds: f64,
     rgb24_preview_map: Option<Arc<Vec<Rgb24PreviewSample>>>,
@@ -250,8 +259,18 @@ impl CinemaRawPlayback {
             && source.raw_camera_profile.as_ref().is_some_and(|profile| profile.is_eos_r5c)
             && no_color
             && recorded_rf52mm;
+        // Not in the C#, which reads ahead only for a still projection without a look: a full-quality
+        // projection also does it with a stabilization path or a look. The path only changes the map
+        // and the look is one more stage on the device.
+        let projects_developed_frames = try_resident_projection
+            || (!fisheye
+                && theater.is_none()
+                && !raw_settings.quick_development
+                && decode_scale == Some(CrxScale::Full)
+                && settings.projection == ProjectionMode::Precise
+                && cinema_raw_full_development_session::can_consider(source, &raw_settings));
         let use_finest_bands = use_parallel_full_decode
-            && try_resident_projection
+            && projects_developed_frames
             && processing_scale == Some(CinemaRawPreviewScale::Full)
             && end_of_frames_in_order.is_none()
             && is_r5c_full_frame_12_bit(source)
@@ -280,7 +299,9 @@ impl CinemaRawPlayback {
             development.can_attempt_native_preview() && doublefish_gpu::PreviewProjector::supports_sensor(
                 w as usize, h as usize, picture_width as usize, picture_height as usize)
         } else {
-            (!fisheye || native_fisheye_packing) && development.can_attempt_resident_projection()
+            (!fisheye || native_fisheye_packing)
+                && (development.can_attempt_resident_projection()
+                    || (!fixed_quarter_projection && development.can_attempt_resident_projection_through_lut()))
         };
         #[cfg(not(feature = "gpu"))]
         let try_resident_projection = false;
@@ -307,9 +328,13 @@ impl CinemaRawPlayback {
             #[cfg(feature = "gpu")]
             resident_projector: None,
             #[cfg(feature = "gpu")]
+            device_map: None,
+            #[cfg(feature = "gpu")]
             native_projector: None,
             #[cfg(all(test, feature = "gpu"))]
             native_device_frames: 0,
+            #[cfg(all(test, feature = "gpu"))]
+            fail_projection_at_frame: None,
             #[cfg(feature = "gpu")]
             device_tail_seconds: 0.010,
             rgb24_preview_map: None,
@@ -826,6 +851,10 @@ impl CinemaRawPlayback {
             let mut bayer_ready = None;
             let mut predict = predict_next_frame;
             let prediction_enabled = predict.is_some();
+            #[cfg(test)]
+            let fails = self.fail_projection_at_frame == Some(frame);
+            #[cfg(not(test))]
+            let fails = false;
             let mut predict_frame = |index| {
                 bayer_ready = Some(std::time::Instant::now());
                 predict.as_mut().and_then(|p| p(index, TimeSpan::from_seconds(tail)))
@@ -833,7 +862,7 @@ impl CinemaRawPlayback {
             let projected = self.development.read_planar_or_project_predicted(
                 frame, || buffers.decoded.get_or_insert_with(|| vec![0_u8; decoded_bytes]), cancellation_token,
                 prediction_enabled.then_some(&mut predict_frame), end_frame_exclusive,
-                Some(&mut |input| projector.try_project_resident_rgb24(input, packed)),
+                Some(&mut |input| !fails && projector.try_project_resident_rgb24(input, packed)),
             )?;
             if projected {
                 if let Some(ready) = bayer_ready {
@@ -845,6 +874,8 @@ impl CinemaRawPlayback {
             self.development.discard_playback_prefetch()?;
             self.try_resident_projection = false;
             self.resident_projector = None;
+            // The device may have built the map of this frame, and the resampler belongs to an earlier one.
+            self.get_resampler(frame, cancellation_token)?;
             return self.pack_decoded(packed, buffers, cancellation_token);
         }
         let planar = buffers.decoded.get_or_insert_with(|| vec![0_u8; decoded_bytes]);
@@ -956,6 +987,17 @@ impl CinemaRawPlayback {
             Some(path) => path.get_mask_correction(frame)?,
             None => None,
         };
+        #[cfg(feature = "gpu")]
+        if self.try_resident_projection && self.builds_maps_on_device() && self.resident_projector.is_some() {
+            if self.device_map == Some((stabilization, mask_stabilization))
+                || self.try_build_device_map(stabilization, mask_stabilization, cancellation_token)?
+            {
+                return Ok(());
+            }
+
+            self.resident_projector = None;
+            self.try_resident_projection = false;
+        }
         if self.resampler.is_none() || stabilization != self.last_stabilization || mask_stabilization != self.last_mask_stabilization {
             let plans: Vec<Arc<crate::remap::RemapPlan>> = match &self.theater_geometry {
                 Some(geometry) => precise_remap_requests::build_theater_plans(
@@ -989,6 +1031,13 @@ impl CinemaRawPlayback {
                     if !projector.try_set_map(&resampler.dense_map()) {
                         self.resident_projector = None;
                     }
+                } else if self.builds_maps_on_device() {
+                    self.resident_projector = resampler.try_create_gpu_projector(true, None, None);
+                    if self.resident_projector.is_some()
+                        && !self.try_build_device_map(stabilization, mask_stabilization, cancellation_token)?
+                    {
+                        self.resident_projector = None;
+                    }
                 } else {
                     self.resident_projector = resampler.try_create_gpu_rgb24_projector();
                 }
@@ -1000,6 +1049,31 @@ impl CinemaRawPlayback {
         }
 
         Ok(())
+    }
+
+    /// A stabilized projection has another map for every frame. The device builds the processor's map
+    /// in a fraction of the processor's time ([`crate::remap::GpuRgbProjector::try_build_map`]).
+    #[cfg(feature = "gpu")]
+    fn builds_maps_on_device(&self) -> bool {
+        self.settings.stabilization.is_some() && self.theater_geometry.is_none()
+    }
+
+    /// Gives `resident_projector` the map of these rotations. False when it cannot have it.
+    #[cfg(feature = "gpu")]
+    fn try_build_device_map(
+        &mut self, stabilization: Option<Rotation>, mask_stabilization: Option<Rotation>, cancellation_token: &CancellationToken,
+    ) -> Result<bool> {
+        self.device_map = None;
+        throw_if_cancellation_requested(cancellation_token)?;
+        let Some(projector) = self.resident_projector.as_mut() else { return Ok(false) };
+        let requests = precise_remap_requests::create(
+            &self.settings, self.output_eye_size, self.decode_width, self.decode_height, stabilization, mask_stabilization, true,
+        )?;
+        let mappers = requests.iter().map(RemapEyeMapper::new).collect::<std::result::Result<Vec<_>, _>>()?;
+        if projector.try_build_map(&requests, &mappers) {
+            self.device_map = Some((stabilization, mask_stabilization));
+        }
+        Ok(self.device_map.is_some())
     }
 }
 

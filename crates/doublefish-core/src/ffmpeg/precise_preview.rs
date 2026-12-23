@@ -392,7 +392,7 @@ fn render_rgb(
         None => {
             let mut raw = open_raw_session(source, Some(settings), frame_width_pixels, frame_height_pixels)?;
             #[cfg(feature = "gpu")]
-            if raw.can_attempt_resident_projection() {
+            if raw.can_attempt_resident_projection() || raw.can_attempt_resident_projection_through_lut() {
                 if let Some(mut projector) = resampler.try_create_gpu_rgb24_projector() {
                     let mut rows = vec![0_u8; resampler.output_frame_bytes() / 2];
                     let mut planar = None;

@@ -126,7 +126,7 @@ fn compare_full(
             .unwrap()
             .unwrap_or_else(|| panic!("{name}: no session"));
         if let Order::Ahead(end) = order {
-            session.expect_frames_in_order(end);
+            session.expect_frames_in_order(end, crate::ffmpeg::cinema_raw_decode_ahead::FRAMES_IN_FLIGHT);
         }
 
         session

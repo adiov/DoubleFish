@@ -102,6 +102,22 @@ pub fn project_yuv(
     packed: bool,
     packing: Option<Packing444>,
 ) -> Vec<u16> {
+    project_matched_yuv(source, map, weights, matrix, width, height, packed, packing, None)
+}
+
+/// The same with the R, G, B gains of the right half of each output row and the width of that row.
+#[allow(clippy::too_many_arguments)]
+pub fn project_matched_yuv(
+    source: &[u16],
+    map: &[MapSample],
+    weights: &[f32],
+    matrix: &[i64; 12],
+    width: usize,
+    height: usize,
+    packed: bool,
+    packing: Option<Packing444>,
+    eye_match: Option<([f32; 3], usize)>,
+) -> Vec<u16> {
     let out_plane = map.len();
     let in_plane = width * height;
     let mut output = vec![0u16; 3 * out_plane];
@@ -111,6 +127,13 @@ pub fn project_yuv(
             for (channel, code) in rgb.iter_mut().enumerate() {
                 let (offset, step) = if packed { (channel, 3) } else { (((channel + 2) % 3) * in_plane, 1) };
                 *code = sample_channel(source, sample, weights, width as i32, height as i32, offset, step) as i64;
+            }
+        }
+
+        if let Some((gains, output_width)) = eye_match.filter(|&(_, output_width)| pixel % output_width >= output_width / 2) {
+            debug_assert!(output_width.is_multiple_of(2));
+            for (code, gain) in rgb.iter_mut().zip(gains) {
+                *code = i64::from((*code as f32 * gain + 0.5) as u16);
             }
         }
 

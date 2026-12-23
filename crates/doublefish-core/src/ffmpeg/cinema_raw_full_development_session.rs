@@ -19,7 +19,8 @@
 //! **Where the C# with CUDA computes other words by design**, this port stays on the processor
 //! unless the environment variable [`DEVICE_ARITHMETIC_VARIABLE`] is `1`:
 //!
-//! - `fuseCudaCameraMatrix` (the stabilization analysis) and `HqColorRecipe.RequiresFusedCudaMatrix`
+//! - `fuseCudaCameraMatrix` (the stabilization analysis, which asks for it here only with that
+//!   variable or for the R5 Mark II) and `HqColorRecipe.RequiresFusedCudaMatrix`
 //!   (the calibrated full quality of the cameras with `UseFusedHqCudaMatrix`): the kernel contracts
 //!   the products of the camera matrix, the processor does not;
 //! - a calibrated Bayer preparation (`LinearHqBayer`, the 14-bit bodies in calibrated full quality):
@@ -114,7 +115,7 @@ pub(crate) enum DevelopedOutput<'a> {
     Projected,
 }
 
-fn device_arithmetic_asked() -> bool {
+pub(crate) fn device_arithmetic_asked() -> bool {
     std::env::var(DEVICE_ARITHMETIC_VARIABLE).ok().as_deref() == Some("1")
 }
 
@@ -391,13 +392,15 @@ impl CinemaRawFullDevelopmentSession {
 
     /// Announces that frames will be asked for one after the other up to `end_frame_exclusive`:
     /// the frames after the one being developed are then decoded ahead on other threads.
-    pub(crate) fn expect_frames_in_order(&mut self, end_frame_exclusive: i64) {
+    /// `frames_in_flight` full-size mosaics exist at once ([`super::cinema_raw_decode_ahead::frames_in_flight`]).
+    pub(crate) fn expect_frames_in_order(&mut self, end_frame_exclusive: i64, frames_in_flight: i32) {
         if self.decode_ahead.is_none() {
             self.decode_ahead = Some(CinemaRawDecodeAhead::new(
                 Arc::clone(&self.file),
                 self.mosaic_length,
                 end_frame_exclusive.min(i64::from(self.file.frame_count())),
                 self.processing_scale,
+                frames_in_flight,
             ));
         }
     }
@@ -416,7 +419,7 @@ impl CinemaRawFullDevelopmentSession {
     /// cube `nodes`, then the linear `transfer` table).
     ///
     /// A session whose frames the device does not develop (see the module text: by default that is
-    /// every session that fuses the camera matrix, as the stabilization analysis does) answers
+    /// every session that fuses the camera matrix) answers
     /// [`StabilizationLumaRead::Unavailable`] without developing anything.
     #[cfg(feature = "gpu")]
     pub(crate) fn try_develop_stabilization_luma(

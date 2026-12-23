@@ -25,6 +25,8 @@ pub(crate) fn build(
 ) -> Result<EncoderCommand> {
     let (width, height) = layout.projected_dimensions(settings.output_eye_size_pixels, theater_crop);
     let size = format!("{width}x{height}");
+    // Three planes of 16-bit words, read at once (see `precise_export_command_builder`).
+    let frame_bytes = (i64::from(width) * i64::from(height) * 6).to_string();
     let frame_rate = format!("{}/{}", source.frame_rate.numerator, source.frame_rate.denominator);
     let mut arguments: Vec<String> = [
         "-hide_banner",
@@ -33,6 +35,10 @@ pub(crate) fn build(
         "-loglevel",
         "error",
         "-f",
+        "image2pipe",
+        "-frame_size",
+        &frame_bytes,
+        "-codec:v",
         "rawvideo",
         "-pixel_format",
         if prequantized_rgb10 { "gbrp10le" } else { PreciseFrameFormat::Rgb.pixel_format_name() },

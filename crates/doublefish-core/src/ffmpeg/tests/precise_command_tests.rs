@@ -637,7 +637,7 @@ fn encoder_reads_raw_frames_at_the_exact_rate_takes_sound_from_the_clip_and_shar
 
     let expected_start = [
         "-hide_banner", "-loglevel", "error", "-y",
-        "-f", "rawvideo", "-pixel_format", "yuv444p16le", "-video_size", "4096x2048", "-framerate", "30000/1001", "-i", "pipe:0",
+        "-f", "image2pipe", "-frame_size", "50331648", "-codec:v", "rawvideo", "-pixel_format", "yuv444p16le", "-video_size", "4096x2048", "-framerate", "30000/1001", "-i", "pipe:0",
         "-ss", "0.5005", "-t", "1.9995", "-vn", "-i", &clip.path,
         "-filter_complex",
         "[0:v]setparams=range=pc:colorspace=bt709[vout];[vout]scale=out_color_matrix=bt709:out_range=pc:out_chroma_loc=left,format=yuv420p10le,setparams=range=pc:colorspace=bt709[vfinal]",

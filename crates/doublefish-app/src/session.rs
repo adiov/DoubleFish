@@ -308,6 +308,18 @@ pub struct PreviewView {
     pub picking_raw_white: bool,
 }
 
+impl PreviewView {
+    /// The scale these settings are developed at. The picker belongs to Quick development and keeps
+    /// its choice while it is disabled; full quality is always developed at full size.
+    pub fn processing_scale(&self, settings: &ConversionSettings) -> CinemaRawPreviewScale {
+        if settings.raw_development.as_ref().is_some_and(|raw| raw.quick_development) {
+            self.raw_scale
+        } else {
+            CinemaRawPreviewScale::Full
+        }
+    }
+}
+
 impl Default for PreviewView {
     fn default() -> Self {
         PreviewView {
@@ -989,6 +1001,18 @@ mod tests {
             start_timecode: Timecode::new(1, 0, 0, 0, false).ok(),
             ..MediaInfo::default()
         }
+    }
+
+    #[test]
+    fn a_scale_left_from_quick_development_does_not_reach_full_quality() {
+        use doublefish_core::api::RawDevelopmentSettings;
+        let view = PreviewView { raw_scale: CinemaRawPreviewScale::Quarter, ..PreviewView::default() };
+        let scale = |quick_development| {
+            let raw_development = Some(RawDevelopmentSettings { quick_development, ..RawDevelopmentSettings::default() });
+            view.processing_scale(&ConversionSettings { raw_development, ..ConversionSettings::default() })
+        };
+        assert_eq!(scale(true), CinemaRawPreviewScale::Quarter);
+        assert_eq!(scale(false), CinemaRawPreviewScale::Full);
     }
 
     fn opened(media: MediaInfo) -> OpenedClip {

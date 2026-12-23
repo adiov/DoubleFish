@@ -162,11 +162,12 @@ pub fn build_request(
 
     if session.clip.is_cinema_raw {
         let settings = session.read_settings(false, colour, export, view)?;
+        let scale = view.processing_scale(&settings);
         let native_view = if show_source { native_fisheye } else { settings.projection == ProjectionMode::Precise };
         let native_full = !theater
             && native_view
             && session.native_preview_width(view, export) == Some(8192)
-            && view.raw_scale == CinemaRawPreviewScale::Full
+            && scale == CinemaRawPreviewScale::Full
             && media.width == 8192
             && media.height == 4320
             && media.bit_depth == 12
@@ -176,7 +177,7 @@ pub fn build_request(
         let wants_native_quarter = !theater
             && !show_source
             && width == CinemaRawPlayback::FIXED_QUARTER_PROJECTION_WIDTH
-            && view.raw_scale == CinemaRawPreviewScale::Quarter;
+            && scale == CinemaRawPreviewScale::Quarter;
         return Ok(PreviewRequest::Raw {
             media,
             settings: Box::new(settings),
@@ -187,7 +188,7 @@ pub fn build_request(
             native_full,
             wants_native_quarter,
             theater: theater.then_some((export.video_layout, export.video_crop)),
-            scale: view.raw_scale,
+            scale,
             optical_lens: session.raw_optical_lens().cloned().map(Box::new),
         });
     }

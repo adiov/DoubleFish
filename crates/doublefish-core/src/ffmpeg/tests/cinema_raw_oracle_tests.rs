@@ -65,7 +65,7 @@ impl Cases {
                 return Ok(format!("{name} null"));
             };
             if let Some(end) = ahead {
-                session.expect_frames_in_order(end);
+                session.expect_frames_in_order(end, crate::ffmpeg::cinema_raw_decode_ahead::FRAMES_IN_FLIGHT);
             }
 
             let first = if ahead.is_none() { frame } else { 0 };

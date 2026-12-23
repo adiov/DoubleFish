@@ -7,7 +7,7 @@
 //! processor half lives in doublefish-core, which has the lens model.
 
 use crate::device::{self, Grid, Kernel, STORAGE};
-use crate::projector::{DpxProjector, RgbProjector};
+use crate::projector::{DpxProjector, PreviewProjector, RgbProjector};
 use crate::{GpuContext, GpuError};
 
 /// `CudaRemapMapBuilder.ParametersPerEye`: doubles per eye handed to the kernel.
@@ -111,6 +111,20 @@ impl<'a> MapBuilder<'a> {
             return Err(GpuError::Size("the projector's map has another number of pixels"));
         }
         Self::create(projector.context(), projector.map_buffer().clone(), size, eye_count, tables, true)
+    }
+
+    /// The same for the raster map of a RAW viewing projector, whose entries are those of the DPX map.
+    pub fn for_preview_projector(
+        projector: &PreviewProjector<'a>,
+        size: usize,
+        eye_count: usize,
+        tables: &[f64],
+    ) -> Result<Self, GpuError> {
+        let (context, map, pixels) = projector.raster_map().ok_or(GpuError::Size("the projector has no raster map"))?;
+        if pixels as u64 != size as u64 * size as u64 * eye_count as u64 {
+            return Err(GpuError::Size("the projector's map has another number of pixels"));
+        }
+        Self::create(context, map.clone(), size, eye_count, tables, true)
     }
 
     /// `tables` holds four tables of `size` values: the sine and the cosine of the longitude of each column,

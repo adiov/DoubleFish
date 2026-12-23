@@ -140,9 +140,10 @@ fn the_raw_members_of_the_stabilization_match_the_csharp_engine() {
             analyze_both(&source, &lens, Some(&mut |value| progress.push(value)), &none, &sessions)
                 .unwrap();
 
-        // The C# passes these options for an RF 5.2mm lens on a clip without a recorded camera profile.
+        // The options of the C# for an RF 5.2mm lens on a clip without a recorded camera profile, except
+        // `fuse`: this port takes the processor's arithmetic on the device too.
         assert_eq!(
-            vec!["quick=false lens=false fuse=true r5c=true rendering=false bands=false forward=false".to_string()],
+            vec!["quick=false lens=false fuse=false r5c=true rendering=false bands=false forward=false".to_string()],
             calls.starting_with("full full ")
         );
         assert_eq!((0..i64::from(FRAMES)).map(|frame| frame.to_string()).collect::<Vec<_>>(), calls.starting_with("develop "));
@@ -388,8 +389,9 @@ fn the_luma_reader_checks_its_plane_and_keeps_one_for_diagnostics() {
         .map(Arc::new)
         .expect("a frame whose fused luma differs");
     let calls = Calls::default();
-    let mut expected = [Vec::new(), Vec::new()];
-    for (used_cuda, expected) in [false, true].into_iter().zip(&mut expected) {
+    // The luma weights are fused only for a session that fuses the camera matrix and only when the device
+    // developed the frame.
+    for (fuses, used_cuda) in [(false, true), (true, false), (true, true)] {
         let mut sessions = FakeSessions::new(&calls);
         let frames = Arc::clone(&frame);
         sessions.open_full = Box::new(move |_, _, _| {
@@ -404,7 +406,7 @@ fn the_luma_reader_checks_its_plane_and_keeps_one_for_diagnostics() {
             session.used_cuda = used_cuda;
             Some(session)
         });
-        let mut reader = StabilizationLuma::try_open(&source, &none, None, &sessions).unwrap().expect("a reader");
+        let mut reader = StabilizationLuma::try_open_with(&source, None, &none, false, false, fuses, &sessions).unwrap().expect("a reader");
         assert_eq!(3, reader.frame_count());
         assert_eq!(SMALL_WIDTH * SMALL_HEIGHT, reader.plane_length().unwrap());
         let mut short = vec![0.0_f32; (SMALL_WIDTH * SMALL_HEIGHT - 1) as usize];
@@ -416,17 +418,15 @@ fn the_luma_reader_checks_its_plane_and_keeps_one_for_diagnostics() {
             other => panic!("unexpected {other:?}"),
         }
 
-        // The luma of the processor path, with the arithmetic the developed frame names.
-        *expected = luma_of(&frame, used_cuda);
+        // The luma of the processor path, with the arithmetic of the developed frame.
+        let expected = luma_of(&frame, fuses && used_cuda);
         let mut plane = vec![0.0_f32; expected.len()];
         assert!(reader.try_read_into(1, &mut plane, &none).unwrap());
-        assert_eq!(*expected, plane);
+        assert_eq!(expected, plane);
         assert_eq!(Some(expected.as_slice()), reader.try_read(0, &none).unwrap());
         assert_eq!(None, reader.try_read(2, &none).unwrap());
         assert!(!reader.try_read_into(2, &mut plane, &none).unwrap());
     }
-
-    assert_ne!(expected[0], expected[1]);
 }
 
 #[test]

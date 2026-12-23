@@ -7,7 +7,7 @@
 //! itself is read with positioned reads and is shared). Frames come out in the order they are
 //! asked for, whatever order they finish in.
 //!
-//! At most [`FRAMES_IN_FLIGHT`] full-resolution mosaics or two reduced mosaics exist at any time.
+//! At most [`frames_in_flight`] full-resolution mosaics or two reduced mosaics exist at any time.
 //! A frame further ahead is started after an earlier one is given up by the next `take`. The
 //! buffer a call returns stays valid until the next call.
 //!
@@ -76,6 +76,15 @@ pub(crate) const FRAMES_IN_FLIGHT: i32 = 4;
 // 8192 x 4320 (one frame at a time on four threads: 11), more than the encoder takes at its best preset.
 const PLANE_THREADS_PER_FRAME: i32 = 2;
 
+/// The full-size frames that are decoded at once. Not in the C#, which always has four: the encoder in
+/// this process at its faster presets takes frames faster than four decoders give them. Two more cost
+/// about 370 MB and shorten the wait from 7 to 2 ms per frame; more than six bring nothing. They need
+/// twelve threads, so a machine with fewer than sixteen keeps four.
+pub(crate) fn frames_in_flight(for_fast_encoder: bool) -> i32 {
+    let processors = std::thread::available_parallelism().map_or(1, |count| count.get());
+    if for_fast_encoder && processors >= 16 { 6 } else { FRAMES_IN_FLIGHT }
+}
+
 /// How long a wait for a frame goes on before the caller's token is looked at again.
 const CANCELLATION_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
@@ -93,6 +102,7 @@ struct Shared {
     file: Arc<CrmFile>,
     scale: CrxScale,
     mosaic_length: usize,
+    frames_in_flight: i32,
     idle_decoders: Mutex<Vec<CrxDecoder>>,
     /// Buffers that are not in use (`ArrayPool<ushort>.Shared` in the C#).
     spare_mosaics: Mutex<Vec<Vec<u16>>>,
@@ -101,24 +111,26 @@ struct Shared {
 
 pub(crate) struct CinemaRawDecodeAhead {
     shared: Arc<Shared>,
-    frames_in_flight: i32,
     end_frame_exclusive: i64,
     frames: HashMap<i64, AheadFrame>,
 }
 
 impl CinemaRawDecodeAhead {
     /// The C# default of `scale` is `CrxScale.Full`.
-    pub(crate) fn new(file: Arc<CrmFile>, mosaic_length: i32, end_frame_exclusive: i64, scale: CrxScale) -> CinemaRawDecodeAhead {
+    /// `frames_in_flight` is for full-size frames; reduced ones are two at a time.
+    pub(crate) fn new(
+        file: Arc<CrmFile>, mosaic_length: i32, end_frame_exclusive: i64, scale: CrxScale, frames_in_flight: i32,
+    ) -> CinemaRawDecodeAhead {
         CinemaRawDecodeAhead {
             shared: Arc::new(Shared {
                 file,
                 scale,
                 mosaic_length: mosaic_length as usize,
+                frames_in_flight: if scale == CrxScale::Full { frames_in_flight } else { 2 },
                 idle_decoders: Mutex::new(Vec::new()),
                 spare_mosaics: Mutex::new(Vec::new()),
                 stop: doublefish_crx::CancellationToken::cancellable(),
             }),
-            frames_in_flight: if scale == CrxScale::Full { FRAMES_IN_FLIGHT } else { 2 },
             end_frame_exclusive,
             frames: HashMap::new(),
         }
@@ -132,7 +144,7 @@ impl CinemaRawDecodeAhead {
     /// so that asking for it again decodes it again (the C# keeps the failed task and throws
     /// its exception again).
     pub(crate) fn take(&mut self, frame_index: i64, cancellation_token: &CancellationToken) -> Result<&[u16]> {
-        let last_wanted = self.end_frame_exclusive.min(frame_index + i64::from(self.frames_in_flight)) - 1;
+        let last_wanted = self.end_frame_exclusive.min(frame_index + i64::from(self.shared.frames_in_flight)) - 1;
         let last_started = frame_index.max(last_wanted);
         let others: Vec<i64> = self.frames.keys().copied().filter(|&index| index < frame_index || index > last_started).collect();
         for other in others {
@@ -222,7 +234,7 @@ fn join(frame: &mut AheadFrame) {
 
 fn return_mosaic(shared: &Shared, mosaic: Vec<u16>) {
     let mut spare = shared.spare_mosaics.lock().unwrap_or_else(PoisonError::into_inner);
-    if spare.len() < FRAMES_IN_FLIGHT as usize {
+    if spare.len() < shared.frames_in_flight as usize {
         spare.push(mosaic);
     }
 }

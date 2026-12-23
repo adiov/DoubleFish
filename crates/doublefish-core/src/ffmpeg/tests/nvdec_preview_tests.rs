@@ -123,6 +123,7 @@ fn the_views() -> Vec<(&'static str, View, i32)> {
     let assist = |built_in| View::Precise(ColorTransform::from_built_in(built_in));
     vec![
         ("precise", View::Precise(ColorTransform::none()), 2048),
+        ("precise4096", View::Precise(ColorTransform::none()), 4096),
         ("precise512", View::Precise(ColorTransform::none()), 512),
         ("fisheye", View::NativeFisheye, 1920),
         ("assistcinema", assist(BuiltInColorTransform::CanonLog3CinemaGamutViewAssist), 1024),
@@ -161,10 +162,10 @@ fn device_preview_gives_the_frames_of_the_software_session() {
     }
 }
 
-/// Wider than 2048 pixels the C# does not use the device, nor with a selected processor.
+/// Unlike the C#, which stops at 2048 pixels, wider pictures use the device too. A selected processor does not.
 #[test]
-fn device_preview_is_for_pictures_up_to_2048_pixels_and_an_unselected_processor() {
-    let name = "device_preview_is_for_pictures_up_to_2048_pixels_and_an_unselected_processor";
+fn device_preview_is_for_wide_pictures_too_and_an_unselected_processor() {
+    let name = "device_preview_is_for_wide_pictures_too_and_an_unselected_processor";
     let Some((source, lens)) = clip_or_skip(name) else {
         return;
     };
@@ -174,13 +175,15 @@ fn device_preview_is_for_pictures_up_to_2048_pixels_and_an_unselected_processor(
     let none = CancellationToken::none();
     let wide = open(&source, &lens, &view, 4096, &range, &none);
     assert!(wide.width() > 2048, "{}", wide.width());
-    assert!(!wide.is_using_device_preview());
+    let wide_on_device = wide.is_using_device_preview();
     drop(wide);
     {
         let _processor = ProcessorScope::new(true);
         assert!(!open(&source, &lens, &view, 1024, &range, &none).is_using_device_preview());
     }
-    println!("{name}: at 1024 pixels on the device: {}", open(&source, &lens, &view, 1024, &range, &none).is_using_device_preview());
+    let narrow_on_device = open(&source, &lens, &view, 1024, &range, &none).is_using_device_preview();
+    assert_eq!(narrow_on_device, wide_on_device);
+    println!("{name}: on the device: {narrow_on_device}");
 }
 
 /// When the device fails on the way, the session goes on in software at the frame the device

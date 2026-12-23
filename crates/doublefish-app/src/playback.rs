@@ -85,16 +85,16 @@ pub fn build_request(
     let theater = session.video_theater_preview(view, export);
     let source = match settings {
         Some(settings) if raw => PlaybackSource::Raw {
-            settings: Box::new(settings),
             fisheye: show_source,
-            scale: view.raw_scale,
+            scale: view.processing_scale(&settings),
             theater: theater.then_some((export.video_layout, export.video_crop)),
             optical_lens: session.raw_optical_lens().cloned().map(Box::new),
             native_fisheye: session.use_native_fisheye_preview(view, export),
             wants_native_quarter: !show_source
                 && session.preview_width(view, export) == CinemaRawPlayback::FIXED_QUARTER_PROJECTION_WIDTH
-                && view.raw_scale == CinemaRawPreviewScale::Quarter,
+                && view.processing_scale(&settings) == CinemaRawPreviewScale::Quarter,
             native_width_8192: session.native_preview_width(view, export) == Some(8192),
+            settings: Box::new(settings),
         },
         Some(settings) if theater => {
             PlaybackSource::Theater { settings: Box::new(settings), layout: export.video_layout, crop: export.video_crop }

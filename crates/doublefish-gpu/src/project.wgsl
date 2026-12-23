@@ -19,6 +19,8 @@ struct Params {
     inv_65535: f32,     // (float)(1.0f / 65535.0f), computed on the host
     zero: u32,          // always 0; see exact()
     packing_shift: u32, // native encoder words use the high ten bits, FFmpeg yuv444p10 uses the low ten
+    eye_gains: vec3<f32>,  // R, G, B gains of the right half of each output row (projectYuv only)
+    eye_match_width: u32,  // pixels of an output row, or 0 without gains
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -232,6 +234,13 @@ fn yuv_pixel(pixel: u32) -> vec3<u32> {
                 step = 3u;
             }
             rgb[channel] = sample_channel(sample, offset, step);
+        }
+    }
+
+    // Not in the CUDA kernel: the match of the two eyes, before the conversion to Y'CbCr.
+    if (params.eye_match_width != 0u && (pixel % params.eye_match_width) * 2u >= params.eye_match_width) {
+        for (var channel = 0u; channel < 3u; channel++) {
+            rgb[channel] = u32(min(65535.0, exact(exact(f32(rgb[channel]) * params.eye_gains[channel]) + 0.5)));
         }
     }
 

@@ -66,7 +66,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::api::{
-    CalibrationSource, CanonLog3Mp4Gamut, ColorTransformKind, ConversionSettings, EncoderRoad, ExportRequest, ExportResult,
+    CalibrationSource, CanonLog3Mp4Gamut, ColorTransformKind, ConversionSettings, EncoderRoad, EncoderSpeed, ExportRequest, ExportResult,
     FFmpegToolPaths, LensMaskMode, MediaInfo, ProjectionMode, RateControlMode, Rational, RawColorSpace, RawDevelopmentSettings, RawGamma,
     RawWhiteBalanceMode, Rotation, StabilizationPath, TheaterCrop, TheaterDisplayMode, VideoCodec, VideoOutputLayout,
 };
@@ -80,6 +80,8 @@ use crate::remap::{
     precise_remap_requests, remap_map_builder, rgb24_preview_map, rgb24_preview_sampler, yuv_code, FrameResampler, Packing444,
     RemapEyeRequest, Rgb16DpxProjector, Rgb16DpxResampler, Rgb24PreviewSample, TheaterGeometry,
 };
+#[cfg(feature = "gpu")]
+use crate::remap::{GpuMapBuilder, RemapEyeMapper};
 use crate::sink::{VideoSink, VideoSinkResult};
 use crate::support::{dotnet_path, dotnet_text};
 use crate::CancellationToken;
@@ -1151,6 +1153,8 @@ fn run_raw_pipeline(
         CinemaRawDevelopmentSession::new(source, raw_development, &settings.color, width, height, false, settings.lens_model.as_ref(), None, true)?
     };
     raw.end_of_frames_in_order = Some(window.first_frame_index + get_raw_frame_count(source, window));
+    // Only the encoder in this process is faster than the four frames decoded at once, and not at its slowest preset.
+    raw.decode_for_fast_encoder = sink.is_some() && request.encoder.speed != EncoderSpeed::Slow;
     raw.use_rendering_calibration = true;
     let result = run_raw_frames(
         &mut raw,
@@ -1289,16 +1293,40 @@ fn run_raw_frames(
             Ok(())
         };
         let mut source_frame = window.first_frame_index;
+        // A stabilized clip has another map for every frame. Not in the C#: the device builds it.
+        #[cfg(feature = "gpu")]
+        let mut map_builder = if path.is_some() && theater.is_none() && !half_height_stereo360 && PreciseStabilizedRemap::device_road_allowed() {
+            viewing_projector.as_ref().and_then(|projector| GpuMapBuilder::try_create_for_preview(projector, eye))
+        } else {
+            None
+        };
         #[cfg(feature = "gpu")]
         if viewing_projector.is_some() {
             let mut fallback_input = None;
+            // Whether the projector holds the map `map_for` gave last.
+            let mut map_is_uploaded = true;
             return raw_frame_pipeline::run_generated(ffmpeg_path, encoder_arguments, last_frame_exclusive - source_frame,
                 packed_frame_bytes, |output| {
                     let frame = source_frame;
                     source_frame += 1;
-                    let (samples, changed) = map_for(frame)?;
-                    if changed && viewing_projector.as_mut().is_some_and(|p| p.set_map(Rgb24PreviewSample::gpu_coordinates(&samples)).is_err()) {
-                        viewing_projector = None;
+                    let built = match (&mut map_builder, path) {
+                        (Some(builder), Some(path)) if viewing_projector.is_some() => {
+                            let (picture, mask) = (path.get_correction(frame)?, path.get_mask_correction(frame)?);
+                            let requests = precise_remap_requests::create(settings, eye, width, height, Some(picture), mask, true)?;
+                            let mappers = requests.iter().map(RemapEyeMapper::new).collect::<std::result::Result<Vec<_>, _>>()?;
+                            builder.try_build(&mappers, cancellation_token)
+                        }
+                        _ => false,
+                    };
+                    map_is_uploaded &= map_builder.is_none();
+                    if !built && viewing_projector.is_some() {
+                        let (samples, changed) = map_for(frame)?;
+                        if (changed || !map_is_uploaded)
+                            && viewing_projector.as_mut().is_some_and(|p| p.set_map(Rgb24PreviewSample::gpu_coordinates(&samples)).is_err())
+                        {
+                            viewing_projector = None;
+                        }
+                        map_is_uploaded = true;
                     }
                     let has_projector = viewing_projector.is_some();
                     let mut project = |input: crate::gpu::ProjectionInput<'_>| match input {
@@ -1313,6 +1341,7 @@ fn run_raw_frames(
                         device.gpu_use.count_resident_pipe_frame();
                     } else {
                         viewing_projector = None;
+                        let (samples, _) = map_for(frame)?;
                         project_cpu(fallback_input.as_deref().expect("development filled the fallback frame"), &samples, &mut projected)?;
                     }
                     pack(&mut projected, output)
@@ -1408,7 +1437,7 @@ fn run_raw_frames(
     // mapPerFrame: stabilized, yuvMatrix: yuvMatrix, packing: sinkPacking) : null;`
     let projector: Option<Box<dyn StabilizedFrameProjector + Send>> = if device_projection {
         let pipe_packing = raw444_packing.map(|(matrix, full)| Packing444::new(matrix, full)).transpose()?;
-        try_create_device_projector(device, &resampler, stabilized, yuv_matrix, sink_packing.or(pipe_packing), pipe_packing.is_none(), cancellation_token)
+        try_create_device_projector(device, &resampler, stabilized, yuv_matrix, sink_packing.or(pipe_packing), pipe_packing.is_none(), eye_match, cancellation_token)
     } else {
         None
     };
@@ -1473,10 +1502,9 @@ fn run_raw_frames(
             }
             _ => None,
         };
-    // The hardware sink and the 4:4:4 pipe can ordinarily fuse projection with packing.
-    // With eye matching, keep their RGB projector but pack only after correcting the RGB.
+    // The device matches the eyes between the projection and the packing. A frame it refuses
+    // comes from `transform`, whose RGB has to be corrected before it is packed.
     if eye_match.is_some() && (sink.is_some() || raw444_packing.is_some()) {
-        device_project_yuv = None;
         let mut project = transform;
         transform = Box::new(move |input, output| {
             project(input, output)?;
@@ -1674,6 +1702,7 @@ fn try_create_device_projector(
     yuv_matrix: &[i64; 12],
     packing: Option<Packing444>,
     left_aligned: bool,
+    eye_match: Option<EyeMatch>,
     cancellation_token: &CancellationToken,
 ) -> Option<Box<dyn StabilizedFrameProjector + Send>> {
     let _selection = crate::gpu::ProcessorScope::with(device.selection);
@@ -1683,6 +1712,9 @@ fn try_create_device_projector(
         resampler.try_create_static_gpu_projector(Some(yuv_matrix), packing)?
     };
     projector.set_yuv444_left_aligned(left_aligned);
+    if let Some(eye_match) = eye_match {
+        projector.set_eye_match(eye_match);
+    }
     Some(Box::new(projector.count_in(Arc::clone(&device.gpu_use)).with_cancellation(cancellation_token)))
 }
 
@@ -1695,6 +1727,7 @@ fn try_create_device_projector(
     _yuv_matrix: &[i64; 12],
     _packing: Option<Packing444>,
     _left_aligned: bool,
+    _eye_match: Option<EyeMatch>,
     _cancellation_token: &CancellationToken,
 ) -> Option<Box<dyn StabilizedFrameProjector + Send>> {
     None

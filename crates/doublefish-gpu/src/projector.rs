@@ -24,6 +24,8 @@ struct Params {
     inv_65535: f32,
     zero: u32,
     packing_shift: u32,
+    eye_gains: [f32; 3],
+    eye_match_width: u32,
 }
 
 /// Resamples a frame through a remap map with the bicubic phase weights of the processor path, to RGB16
@@ -43,6 +45,8 @@ pub struct RgbProjector<'a> {
     resident_rgb: Option<(wgpu::Buffer, Kernel)>,
     resident_rgb24: Option<(wgpu::Buffer, Kernel)>,
     packing_shift: u32,
+    eye_gains: [f32; 3],
+    eye_match_width: u32,
     output: wgpu::Buffer,
     readback: wgpu::Buffer,
     width: u32,
@@ -56,6 +60,13 @@ impl<'a> RgbProjector<'a> {
     /// FFmpeg consumes low-aligned yuv444p10 words. The native encoder consumes high-aligned words.
     pub fn set_yuv444_left_aligned(&mut self, left_aligned: bool) {
         self.packing_shift = if left_aligned { 6 } else { 0 };
+    }
+
+    /// Multiplies the right half of every output row by these R, G, B gains (rounded to nearest, limited to
+    /// 16 bits) before the conversion to Y'CbCr. The projections to RGB leave the gains to their caller.
+    pub fn set_eye_match(&mut self, gains: [f32; 3], output_width: usize) {
+        self.eye_gains = gains;
+        self.eye_match_width = output_width as u32;
     }
 
     /// `source_words` is the number of 16-bit words of a source frame (three planes, or packed triples).
@@ -141,6 +152,8 @@ impl<'a> RgbProjector<'a> {
             resident_rgb: None,
             resident_rgb24: None,
             packing_shift: 6,
+            eye_gains: [1.0; 3],
+            eye_match_width: 0,
             output,
             readback,
             width: width as u32,
@@ -345,6 +358,8 @@ impl<'a> RgbProjector<'a> {
             inv_65535: 1.0f32 / 65535.0f32,
             zero: 0,
             packing_shift: self.packing_shift,
+            eye_gains: self.eye_gains,
+            eye_match_width: self.eye_match_width,
         };
         self.context.queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         device::run(self.context, self.grid, &[(kernel, invocations as u64)]);
@@ -416,6 +431,8 @@ impl<'a> DpxProjector<'a> {
             inv_65535: 1.0f32 / 65535.0f32,
             zero: 0,
             packing_shift: 0,
+            eye_gains: [1.0; 3],
+            eye_match_width: 0,
         };
         context.queue.write_buffer(&params_buffer, 0, bytemuck::bytes_of(&params));
 

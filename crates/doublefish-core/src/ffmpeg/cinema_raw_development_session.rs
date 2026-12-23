@@ -31,6 +31,7 @@ use crate::color::{cube_lut_reader, lut_provider};
 use crate::support::dotnet_math;
 use crate::CancellationToken;
 
+use super::cinema_raw_decode_ahead;
 use super::cinema_raw_frame_source::{CacheIdentity, CinemaRawFrameSource};
 use super::cinema_raw_full_development_session::{CinemaRawFullDevelopmentSession, PredictNextFrame, TryOpenOptions};
 use super::precise_frame_format;
@@ -218,6 +219,10 @@ pub(crate) struct CinemaRawDevelopmentSession {
     /// first frame is read.)
     pub(crate) end_of_frames_in_order: Option<i64>,
 
+    /// Not in the C#: with `end_of_frames_in_order`, decodes more frames at once for an encoder that
+    /// would otherwise wait for them ([`cinema_raw_decode_ahead::frames_in_flight`]).
+    pub(crate) decode_for_fast_encoder: bool,
+
     /// (An `init` property in the C#.)
     pub(crate) use_parallel_finest_bands: bool,
 
@@ -294,6 +299,7 @@ impl CinemaRawDevelopmentSession {
             development: None,
             processor: crate::gpu::processor_selection(),
             end_of_frames_in_order: None,
+            decode_for_fast_encoder: false,
             use_parallel_finest_bands: false,
             use_rendering_calibration: false,
             use_installed_paused_optics: false,
@@ -417,7 +423,7 @@ impl CinemaRawDevelopmentSession {
                 },
             )?;
             if let (Some(end), Some(managed)) = (self.end_of_frames_in_order, self.managed.as_mut()) {
-                managed.expect_frames_in_order(end);
+                managed.expect_frames_in_order(end, cinema_raw_decode_ahead::frames_in_flight(self.decode_for_fast_encoder));
             }
 
             self.checked_managed = true;

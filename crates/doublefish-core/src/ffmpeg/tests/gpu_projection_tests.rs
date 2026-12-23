@@ -1160,15 +1160,31 @@ fn raw_playback_with_the_two_frame_lookahead_shows_the_frames_of_the_unbuffered_
         time
     };
     #[derive(Clone, Copy, Debug)]
-    enum View { Projected, NativeFisheye, ReducedSensor }
-    for view in [View::Projected, View::NativeFisheye, View::ReducedSensor] {
+    enum View { Projected, Stabilized, Look, Rec709, NativeFisheye, ReducedSensor }
+    let scratch = ScratchFolder::new(name);
+    let look = scratch.path_text_of("look.cube");
+    write_look(&look, 17);
+    for view in [View::Projected, View::Stabilized, View::Look, View::Rec709, View::NativeFisheye, View::ReducedSensor] {
         let mut settings = settings.clone();
-        if !matches!(view, View::Projected) {
-            settings.recorded_equirectangular_orientation = None;
-            settings.horizon = Rotation::NONE;
+        match view {
+            View::Projected => {}
+            View::Stabilized => {
+                let picture: Vec<Rotation> = (0..FRAMES).map(|i| Rotation::new(0.3 * i as f64, -0.2 * i as f64, 0.15 * i as f64)).collect();
+                let mask: Vec<Rotation> = (0..FRAMES).map(|i| Rotation::new(0.02 * i as f64, 0.01, -0.03 * i as f64)).collect();
+                settings.stabilization = Some(StabilizationPath::new(0, &picture, Some(&mask)).unwrap());
+            }
+            View::Look => settings.color = ColorTransform::from_cube_lut(&look).unwrap(),
+            View::Rec709 => {
+                let raw = settings.raw_development.as_mut().unwrap();
+                (raw.color_space, raw.gamma) = (RawColorSpace::Bt709, RawGamma::Bt709);
+            }
+            View::NativeFisheye | View::ReducedSensor => {
+                settings.recorded_equirectangular_orientation = None;
+                settings.horizon = Rotation::NONE;
+            }
         }
         let open = || match view {
-            View::Projected => CinemaRawPlayback::open_for_playback(&source, &settings, 1000, false, CinemaRawPreviewScale::Full, Some(&lens)),
+            View::Projected | View::Stabilized | View::Look | View::Rec709 => CinemaRawPlayback::open_for_playback(&source, &settings, 1000, false, CinemaRawPreviewScale::Full, Some(&lens)),
             View::NativeFisheye => {
                 CinemaRawPlayback::open_native_fisheye_viewer(&source, &settings, 640, CinemaRawPreviewScale::Full, Some(&lens), true)
             }
@@ -1192,6 +1208,19 @@ fn raw_playback_with_the_two_frame_lookahead_shows_the_frames_of_the_unbuffered_
         assert_eq!(FRAMES, playback.resident_projected_frames(), "{view:?}: frames projected from the device during playback");
         playback.discard_playback_prefetch().unwrap();
         drop(playback);
+
+        // A device that fails at a frame whose map it has built: the processor needs that frame's own map.
+        if matches!(view, View::Stabilized | View::Look) {
+            let mut failing = open();
+            failing.fail_projection_at_frame = Some(2);
+            for frame in 0..4 {
+                let mut predict = |index: i64, _device_tail: TimeSpan| (index + 1 < FRAMES).then_some(index + 1);
+                let pixels = failing.render_for_playback(time(frame), &mut predict, &token, Some(FRAMES)).unwrap();
+                assert!(pixels == played[frame as usize], "{view:?}: frame {frame} of a session whose device fails at frame 2");
+                // The projector and its count are given up at the failure.
+                assert_eq!([1, 2, 0, 0][frame as usize], failing.resident_projected_frames(), "{view:?}: frames projected after frame {frame}");
+            }
+        }
 
         // Each frame on request, from a mosaic: on the device, then on the processor.
         let on_request = |cpu: bool| {
@@ -1466,6 +1495,43 @@ fn gpu_stabilized_export_to_the_encoder_sink_equals_the_processor_road() {
     compare_roads(name, 3, &|path| export_request(&clip, path, 3, &sink_encoder, &stabilized), "stabilized.mp4", &submitted_frames, &same_frames);
 }
 
+/// Matched eyes: the device corrects the right eye between the projection and the packing, or the
+/// matrix, as the processor does on its RGB planes; with one map and with a map per frame, for the
+/// encoder sink and for the 4:4:4 pipe.
+#[test]
+fn gpu_exports_with_matched_eyes_equal_the_processor_road() {
+    use crate::color::eye_match::EyeMatch;
+    let name = "gpu_exports_with_matched_eyes_equal_the_processor_road";
+    let Some(clip) = sink_clip_or_skip(name) else { return };
+    let _model = RepositoryModel::choose();
+    let _one_at_a_time = sink_test_support::gpu();
+    let matched = |settings: &mut ConversionSettings| {
+        settings.eye_match = EyeMatch::new([1.0423, 0.9871, 1.1307]);
+        assert!(settings.eye_match.is_some());
+    };
+    let result = compare_roads(name, 2, &|path| export_request(&clip, path, 2, &sink_encoder, &matched), "packing.mp4", &submitted_frames, &same_frames);
+    assert_resident_frames(&result, 2);
+
+    let moving = |settings: &mut ConversionSettings| {
+        matched(settings);
+        moving_path(settings);
+        settings.raw_development =
+            Some(RawDevelopmentSettings { color_space: RawColorSpace::Bt709, gamma: RawGamma::Bt709, ..RawDevelopmentSettings::default() });
+    };
+    compare_roads(name, 3, &|path| export_request(&clip, path, 3, &sink_encoder, &moving), "matrix.mp4", &submitted_frames, &same_frames);
+
+    let pipe_encoder = |_: &MediaInfo| EncoderOptions {
+        codec: VideoCodec::H265, hevc444: true, bit_depth: 10, speed: EncoderSpeed::Fast,
+        audio: AudioMode::None, ..EncoderOptions::default()
+    };
+    let smaller = |settings: &mut ConversionSettings| {
+        matched(settings);
+        settings.output_eye_size_pixels = 2048;
+    };
+    let result = compare_roads(name, 2, &|path| export_request(&clip, path, 2, &pipe_encoder, &smaller), "pipe.mp4", &video_packets_md5, &same_text);
+    assert_resident_frame_note(&result, 2);
+}
+
 /// A small software HEVC export requiring host resizing reports no device projection or development
 /// when only device projection is enabled.
 #[test]
@@ -1489,12 +1555,12 @@ fn gpu_counters_are_zero_for_an_export_that_asks_for_no_device_projector() {
 
 /// h. `CudaStabilizationLuma`: the analysis luma of a frame the device developed, read where the
 /// frame lies (kernel `stabilization_luma`), against the luma the processor computes from the same
-/// frame brought back to system memory (`write_luma` with the device's fused weights).
+/// frame brought back to system memory (`write_luma`).
 ///
-/// The analysis fuses the camera matrix, which the device does with other words than the
-/// processor by design, so by default its frames are developed on the processor and no luma is
-/// asked of the device (the first part). The second part takes the road of
-/// `DOUBLEFISH_GPU_ARITHMETIC=1`, on which the C# with CUDA is.
+/// By default the device computes with the processor's arithmetic, and its luma is that of the
+/// processor's own frame (the first part). The second part takes the road of
+/// `DOUBLEFISH_GPU_ARITHMETIC=1`, on which the C# with CUDA is: it fuses the camera matrix and the
+/// luma weights, which gives other words.
 #[test]
 fn gpu_stabilization_luma_is_the_processors_luma_of_the_device_frame() {
     use crate::corrections::seams::FFmpegSessions;
@@ -1518,20 +1584,29 @@ fn gpu_stabilization_luma_is_the_processors_luma_of_the_device_frame() {
     let length = (source.width * source.height) as usize;
     let (mut actual, mut expected) = (vec![0.0_f32; length], vec![0.0_f32; length]);
 
-    // By default: the reader asks once, the decoder answers without developing, and the frame is the processor's.
+    // By default: the device gives the words of the processor.
     if std::env::var(crate::ffmpeg::cinema_raw_full_development_session::DEVICE_ARITHMETIC_VARIABLE).is_err() {
         let mut reader = StabilizationLuma::try_open(&source, &none, Some(&lens), &FFmpegSessions).unwrap().expect("a reader");
         let mut processor = {
             let _processor = ProcessorScope::new(true);
             StabilizationLuma::try_open(&source, &none, Some(&lens), &FFmpegSessions).unwrap().expect("a reader")
         };
-        assert!(reader.try_read_into(0, &mut actual, &none).unwrap());
-        assert!(!reader.asks_the_device_for_luma());
-        assert!(processor.try_read_into(0, &mut expected, &none).unwrap());
-        assert!(expected.iter().zip(&actual).all(|(first, second)| first.to_bits() == second.to_bits()), "{name}: the default road");
+        for frame in [0, 1, 5] {
+            assert!(reader.try_read_into(frame, &mut actual, &none).unwrap());
+            assert!(reader.asks_the_device_for_luma(), "{name}: the device did not give the luma of frame {frame}");
+            assert!(processor.try_read_into(frame, &mut expected, &none).unwrap());
+            assert!(!processor.asks_the_device_for_luma());
+            let differing = expected.iter().zip(&actual).filter(|(first, second)| first.to_bits() != second.to_bits()).count();
+            assert_eq!(0, differing, "{name}: the default road, frame {frame}");
+        }
+
+        // Frames the device develops but whose luma it does not give: the processor weighs them as its own.
+        reader.do_not_ask_the_device_for_luma();
+        assert!(reader.try_read_into(5, &mut actual, &none).unwrap());
+        assert!(expected.iter().zip(&actual).all(|(first, second)| first.to_bits() == second.to_bits()), "{name}: the luma of the processor");
     }
 
-    // The device's own arithmetic: the session as `StabilizationLuma` opens it.
+    // The device's own arithmetic: the session as `StabilizationLuma` opens it with that variable.
     let choice = open_choice(&source, Some(&lens)).unwrap();
     let options = TryOpenOptions {
         fuse_cuda_camera_matrix: true,

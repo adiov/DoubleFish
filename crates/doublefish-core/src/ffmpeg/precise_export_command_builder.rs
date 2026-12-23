@@ -255,12 +255,20 @@ pub(crate) fn build_encoder_arguments_for(
         input_height /= 2;
     }
 
+    // FFmpeg's `rawvideo` input reads a pipe in 32 KB pieces, which takes longer than encoding an 8K
+    // picture. `image2pipe` reads each frame of a known size at once and hands on the same packets.
+    let frame_pixels = i64::from(input_width) * i64::from(input_height);
+    let frame_bytes = if prepacked420 { frame_pixels * 3 / 2 } else { frame_pixels * 6 };
     let mut arguments: Vec<String> = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
         "error".to_string(),
         "-y".to_string(),
         "-f".to_string(),
+        "image2pipe".to_string(),
+        "-frame_size".to_string(),
+        frame_bytes.to_string(),
+        "-codec:v".to_string(),
         "rawvideo".to_string(),
         "-pixel_format".to_string(),
         if prepacked444 {

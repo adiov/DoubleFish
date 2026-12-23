@@ -278,6 +278,7 @@ fn run_on_thread_pool(request: &StillImageExportRequest, cancellation_token: &Ca
     let tools = ffmpeg_installation::locate()?;
     let output = dotnet_path::get_full_path(&request.output_path).map_err(|message| Error::argument(message, "path"))?;
     let temporary = export_job_runner::create_temporary_output_path(&output);
+    let _unfinished = export_job_runner::UnfinishedOutput::new(&temporary);
     let outcome = (|| -> Result<()> {
         let thumbnail = jpeg_still_encoder::encode(&tools, request, &temporary, cancellation_token)?;
         let (width, height) = request.output_dimensions();

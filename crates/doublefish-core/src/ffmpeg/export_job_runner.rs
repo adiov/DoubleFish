@@ -24,6 +24,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::api::{
@@ -168,6 +169,7 @@ pub(crate) fn run_with_encode_step(
 
     let temporary_path =
         if image_sequence { format!("{output_path}.partial-{}", new_guid_text()) } else { create_temporary_output_path(&output_path) };
+    let _unfinished = UnfinishedOutput::new(&temporary_path);
     let stopwatch = Instant::now();
     let mut calculator = ExportProgressCalculator::new(
         ExportProgressCalculator::get_expected_duration(source, request.settings.trim),
@@ -576,6 +578,34 @@ pub(crate) fn create_temporary_output_path(output_path: &str) -> String {
     let random_part = &new_guid_text()[..8];
     // `Path.Combine`.
     Path::new(&folder).join(format!("{name_without_extension}.partial-{random_part}{extension}")).to_string_lossy().into_owned()
+}
+
+/// The names of the temporary outputs this process is writing to.
+static UNFINISHED_OUTPUTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Names a temporary output as unfinished until it is dropped: then it was renamed, deleted or kept
+/// for the user. Not in the C#.
+pub(super) struct UnfinishedOutput(String);
+
+impl UnfinishedOutput {
+    pub(super) fn new(temporary_path: &str) -> UnfinishedOutput {
+        let name = dotnet_path::get_file_name(temporary_path).to_string();
+        UNFINISHED_OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).push(name.clone());
+        UnfinishedOutput(name)
+    }
+}
+
+impl Drop for UnfinishedOutput {
+    fn drop(&mut self) {
+        UNFINISHED_OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).retain(|name| *name != self.0);
+    }
+}
+
+/// See [`super::exporter::is_unfinished_output`]. The name alone decides: its random part is unique, and
+/// the folder can be written in more than one way.
+pub(super) fn is_unfinished_output(path: &str) -> bool {
+    let name = dotnet_path::get_file_name(path);
+    UNFINISHED_OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|unfinished| unfinished == name)
 }
 
 /// Last line of defence against destroying the source clip. Request validation already reports

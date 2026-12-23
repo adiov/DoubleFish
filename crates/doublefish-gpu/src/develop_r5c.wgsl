@@ -978,7 +978,8 @@ fn apply_table(@builtin(global_invocation_id) id: vec3<u32>) {
     store_pair(pair, a, b);
 }
 
-// StabilizationLuma with the fused CUDA weights. Input remains packed RGB16.
+// StabilizationLuma. The weights are fused with the camera matrix (the CUDA arithmetic) or, as on the
+// processor, multiplied and summed one by one. Input remains packed RGB16.
 @compute @workgroup_size(256)
 fn stabilization_luma(@builtin(global_invocation_id) id: vec3<u32>) {
     let index = id.y * params.row_stride + id.x;
@@ -994,8 +995,14 @@ fn stabilization_luma(@builtin(global_invocation_id) id: vec3<u32>) {
         mapped[channel] = value & 0xffff;
     }
     let green_part = exact(f32(stab_linear_at(mapped[1])) * 0.7152);
-    let inner = fused(f32(stab_linear_at(mapped[0])), 0.2126, green_part);
-    let code = i32(fused(f32(stab_linear_at(mapped[2])), 0.0722, inner));
+    let red = f32(stab_linear_at(mapped[0]));
+    let blue = f32(stab_linear_at(mapped[2]));
+    var code: i32;
+    if (params.fused_matrix != 0) {
+        code = i32(fused(blue, 0.0722, fused(red, 0.2126, green_part)));
+    } else {
+        code = i32(exact(exact(green_part + exact(red * 0.2126)) + exact(blue * 0.0722)));
+    }
     stab_luma[index] = min(1.0, divide(f32(code), 16383.0));
 }
 

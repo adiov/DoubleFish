@@ -113,6 +113,14 @@ fn source_frame_arguments_scale_down_but_never_up() {
         value_after(&list, "-filter_complex")
     );
     assert_eq!("[vpng]", value_after(&list, "-map"));
+
+    // One decoder thread for the first picture only, as an option of the input; none for a still.
+    let input = list.iter().position(|argument| argument == "-i").unwrap();
+    assert_eq!(["-threads", "1"], list[input - 2..input]);
+    for (path, seconds) in [(r"C:\clips\a.mp4", 0.5), (r"C:\clips\a.JPG", 0.0)] {
+        let other = preview_command_builder::build_source_frame_arguments(path, TimeSpan::from_seconds(seconds), 1280, "").unwrap();
+        assert!(!other.iter().any(|argument| argument == "-threads"), "{path} at {seconds}");
+    }
     assert!(matches!(
         preview_command_builder::build_source_frame_arguments(r"C:\clips\a.mp4", TimeSpan::ZERO, 1, ""),
         Err(crate::ffmpeg::Error::Api(crate::api::Error::ArgumentOutOfRange { .. }))

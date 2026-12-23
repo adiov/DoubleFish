@@ -7,13 +7,13 @@
 //! every two seconds and reports when the supported files in it changed, which needs no code
 //! per operating system.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use doublefish_core::calibration::clip_calibration::{self, RecordedLensLayout};
-use doublefish_core::ffmpeg::{media_probe, preview_renderer};
+use doublefish_core::ffmpeg::{exporter, media_probe, preview_renderer};
 use doublefish_core::{CancellationToken, CancellationTokenSource, TimeSpan};
 
 use crate::app::AppState;
@@ -58,6 +58,8 @@ pub struct FolderClip {
     pub lens_layout: Option<LensLayout>,
     /// "Waiting for stabilization analysis" and the like, under the name.
     pub stabilization_status: Option<String>,
+    /// The size and the time of the last change of the file, when a folder was listed.
+    pub file_state: Option<(u64, SystemTime)>,
 }
 
 impl FolderClip {
@@ -68,7 +70,13 @@ impl FolderClip {
             is_photo: media_probe::is_jpeg_still_path(path),
             lens_layout: None,
             stabilization_status: None,
+            file_state: None,
         }
+    }
+
+    /// Whether this is the file `other` was read from, with the same content as far as a listing shows.
+    fn is_unchanged(&self, other: &FolderClip) -> bool {
+        self.path == other.path && self.file_state.is_some() && self.file_state == other.file_state
     }
 }
 
@@ -85,7 +93,7 @@ pub enum LibraryEvent {
     /// The watched folder holds other supported files than before.
     FolderChanged { watch: u64, clips: Vec<FolderClip> },
     LensLayouts { job: u64, layouts: Vec<(String, LensLayout)> },
-    Thumbnail { generation: u64, path: String, picture: Option<Picture> },
+    Thumbnail { operation: u64, path: String, picture: Option<Picture> },
     /// "Save clip edits…" and "Load clip edits…" (`portable_ui.rs`).
     Portable(crate::portable_ui::PortableEvent),
 }
@@ -122,7 +130,7 @@ pub struct Library {
     pub(crate) folder_job: Option<(u64, CancellationTokenSource)>,
     pub(crate) lens_layout_job: Option<(u64, CancellationTokenSource)>,
     pub(crate) watcher: Option<(u64, CancellationTokenSource)>,
-    pub(crate) thumbnail_operation: Option<CancellationTokenSource>,
+    pub(crate) thumbnail_operation: Option<(u64, CancellationTokenSource)>,
     /// The clip whose thumbnail is being read (one at a time, like `_thumbnailDecoder`).
     pub(crate) thumbnail_job: Option<String>,
     pub(crate) thumbnails: HashMap<String, Thumbnail>,
@@ -205,7 +213,7 @@ impl Library {
 
     /// `StopThumbnailWork`.
     fn stop_thumbnail_work(&mut self) {
-        if let Some(operation) = self.thumbnail_operation.take() {
+        if let Some((_, operation)) = self.thumbnail_operation.take() {
             operation.cancel();
         }
         self.thumbnail_job = None;
@@ -246,7 +254,8 @@ fn input_path(state: &AppState) -> Option<String> {
     state.session.as_ref().map(|session| session.clip.media.path.clone())
 }
 
-/// `FolderClips.Read`: the supported files directly inside a folder, by name.
+/// `FolderClips.Read`: the supported files directly inside a folder, by name. Not in the C#: the file an
+/// export of this window is still writing is left out.
 pub fn read_folder(directory: &str, cancellation: &CancellationToken) -> Result<Vec<FolderClip>, String> {
     let describe = |error: std::io::Error| format!("Couldn’t read clips from “{directory}”. {error}");
     let canceled = || "The operation was canceled.".to_owned();
@@ -258,8 +267,9 @@ pub fn read_folder(directory: &str, cancellation: &CancellationToken) -> Result<
         let entry = entry.map_err(describe)?;
         let path = entry.path();
         let text = path.to_string_lossy();
-        if is_supported_path(&text) && path.is_file() {
-            clips.push(FolderClip::new(&text));
+        if is_supported_path(&text) && path.is_file() && !exporter::is_unfinished_output(&text) {
+            let file_state = path.metadata().ok().and_then(|file| Some((file.len(), file.modified().ok()?)));
+            clips.push(FolderClip { file_state, ..FolderClip::new(&text) });
         }
     }
     // `OrderBy(Name, OrdinalIgnoreCase).ThenBy(Name, Ordinal)`.
@@ -475,14 +485,22 @@ pub fn sync_folder_selection(state: &mut AppState, path: &str) {
     set_browser_items(state, vec![FolderClip::new(&full)], Some(full), None);
 }
 
-/// `SetBrowserItems`.
+/// `SetBrowserItems`. The C# drops every picture here; the ones of unchanged files are kept.
 fn set_browser_items(state: &mut AppState, mut clips: Vec<FolderClip>, selection: Option<String>, folder: Option<String>) {
     let library = &mut state.library;
     library.stop_lens_layout_work();
-    library.stop_thumbnail_work();
-    library.thumbnail_operation = Some(CancellationTokenSource::new());
-    library.thumbnails.clear();
-    library.thumbnail_order.clear();
+    let kept: HashSet<&str> = {
+        let previous: HashMap<&str, &FolderClip> = library.clips.iter().map(|clip| (clip.path.as_str(), clip)).collect();
+        let unchanged = |clip: &&FolderClip| previous.get(clip.path.as_str()).is_some_and(|previous| clip.is_unchanged(previous));
+        clips.iter().filter(unchanged).map(|clip| clip.path.as_str()).collect()
+    };
+    // A picture that could not be read is tried again: the file may have been incomplete.
+    library.thumbnails.retain(|path, thumbnail| kept.contains(path.as_str()) && matches!(thumbnail, Thumbnail::Ready(_)));
+    library.thumbnail_order.retain(|path| kept.contains(path.as_str()));
+    if !library.thumbnail_job.as_ref().is_some_and(|path| kept.contains(path.as_str())) {
+        library.stop_thumbnail_work();
+        library.thumbnail_operation = Some((library.next_job(), CancellationTokenSource::new()));
+    }
 
     // `RestoreFolderStabilizationStatus`: the lines under the names stay with their clips.
     for clip in &mut clips {
@@ -520,7 +538,8 @@ fn set_working_folder(state: &mut AppState, folder: Option<String>) {
     let operation = CancellationTokenSource::new();
     let token = operation.token();
     state.library.watcher = Some((watch, operation));
-    let mut known: Vec<String> = state.library.clips.iter().map(|clip| clip.path.clone()).collect();
+    let mut known = state.library.clips.clone();
+    let mut listed = Vec::new();
     state.jobs.emitter.spawn("folder-watch", move |emitter| loop {
         let mut waited = Duration::ZERO;
         while waited < FOLDER_POLL_INTERVAL {
@@ -532,33 +551,43 @@ fn set_working_folder(state: &mut AppState, folder: Option<String>) {
         }
         // A folder that cannot be read right now (a drive that sleeps) is tried again.
         let Ok(clips) = read_folder(&folder, &token) else { continue };
-        let paths: Vec<String> = clips.iter().map(|clip| clip.path.clone()).collect();
-        if paths != known && !token.is_cancellation_requested() {
-            known = paths;
+        // Not in the C#: a file with other content is reported too, once it stopped changing.
+        let changed = !same_files(&clips, &known) || (clips != known && clips == listed);
+        listed.clone_from(&clips);
+        if changed && !token.is_cancellation_requested() {
+            known.clone_from(&clips);
             emitter.emit(AppEvent::Library(LibraryEvent::FolderChanged { watch, clips }));
         }
     });
 }
 
-/// `RefreshWatchedFolder`: files were added to, renamed in or removed from the folder.
+/// Whether two lists name the same files.
+fn same_files(first: &[FolderClip], second: &[FolderClip]) -> bool {
+    first.iter().map(|clip| &clip.path).eq(second.iter().map(|clip| &clip.path))
+}
+
+/// `RefreshWatchedFolder`: files were added to, renamed in or removed from the folder, or changed.
 fn folder_changed(state: &mut AppState, mut clips: Vec<FolderClip>) {
     let library = &state.library;
     if state.closing || library.folder_job.is_some() {
         return;
     }
     let Some(folder) = library.working_folder.clone() else { return };
-    if clips.iter().map(|clip| &clip.path).eq(library.clips.iter().map(|clip| &clip.path)) {
+    if same_files(&clips, &library.clips) && clips.iter().zip(&library.clips).all(|(clip, listed)| clip.is_unchanged(listed)) {
         return;
     }
-    // A file that stayed keeps what was read about it.
+    // A file that stayed as it was keeps what was read about it.
     for clip in &mut clips {
-        if let Some(previous) = library.clips.iter().find(|previous| previous.path == clip.path) {
+        if let Some(previous) = library.clips.iter().find(|previous| clip.is_unchanged(previous)) {
             clip.lens_layout = previous.lens_layout;
         }
     }
     let input = input_path(state);
     let selection = clips.iter().find(|clip| paths_match(&clip.path, input.as_deref())).map(|clip| clip.path.clone());
+    // The list stays where the user scrolled it unless another clip is selected now.
+    let scroll_to_selected = library.scroll_to_selected || library.selected != selection;
     set_browser_items(state, clips, selection, Some(folder));
+    state.library.scroll_to_selected = scroll_to_selected;
 }
 
 /// `UpdateLensFilterAsync`: reads the recorded lens layouts when the lens filter needs them.
@@ -593,7 +622,7 @@ pub fn request_thumbnails(state: &mut AppState, visible: &[String]) {
     if state.closing || library.compact {
         return;
     }
-    let Some(token) = library.thumbnail_operation.as_ref().map(CancellationTokenSource::token) else { return };
+    let Some((operation, token)) = library.thumbnail_operation.as_ref().map(|(job, source)| (*job, source.token())) else { return };
     for path in visible {
         if matches!(library.thumbnails.get(path), Some(Thumbnail::Ready(_))) {
             library.touch_thumbnail(path);
@@ -604,10 +633,9 @@ pub fn request_thumbnails(state: &mut AppState, visible: &[String]) {
     }
     let Some(path) = visible.iter().find(|path| !library.thumbnails.contains_key(*path)).cloned() else { return };
     library.thumbnail_job = Some(path.clone());
-    let generation = library.generation;
     state.jobs.emitter.spawn("thumbnail", move |emitter| {
         let picture = read_thumbnail(&path, &token).ok();
-        emitter.emit(AppEvent::Library(LibraryEvent::Thumbnail { generation, path, picture }));
+        emitter.emit(AppEvent::Library(LibraryEvent::Thumbnail { operation, path, picture }));
     });
 }
 
@@ -702,9 +730,9 @@ pub fn handle_event(state: &mut AppState, event: LibraryEvent) {
                 }
             }
         }
-        LibraryEvent::Thumbnail { generation, path, picture } => {
+        LibraryEvent::Thumbnail { operation, path, picture } => {
             let library = &mut state.library;
-            if generation != library.generation {
+            if library.thumbnail_operation.as_ref().is_none_or(|(current, _)| *current != operation) {
                 return;
             }
             library.thumbnail_job = None;
@@ -817,6 +845,56 @@ mod tests {
         }
         assert_eq!(library.thumbnails.len(), THUMBNAIL_CACHE_SIZE);
         assert!(library.thumbnail("0.mp4").is_some() && library.thumbnail("1.mp4").is_none());
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_pictures_of_unchanged_files() {
+        let folder = folder_with("library-pictures", &["a.mp4", "b.mp4", "c.mp4", "d.mp4"]);
+        let mut state = AppState::new(None, AppPreferences::default());
+        load_media_selection(&mut state, vec![folder.to_string_lossy().into_owned()]);
+        wait_for(&mut state, "the folder", |state| !state.library.is_reading_folder());
+        let path = |name: &str| folder.join(name).to_string_lossy().into_owned();
+        let picture = Arc::new(Picture { width: 1, height: 1, rgb: vec![0, 0, 0] });
+        for name in ["a.mp4", "b.mp4", "c.mp4"] {
+            state.library.thumbnails.insert(path(name), Thumbnail::Ready(picture.clone()));
+            state.library.touch_thumbnail(&path(name));
+        }
+        state.library.thumbnails.insert(path("d.mp4"), Thumbnail::Failed);
+        // The picture of `a.mp4` is being read again when the folder changes.
+        state.library.thumbnail_job = Some(path("a.mp4"));
+        let operation = state.library.thumbnail_operation.as_ref().unwrap().0;
+        state.library.scroll_to_selected = false;
+
+        // One file goes, one appears, one gets other content and one could not be read before.
+        std::fs::remove_file(folder.join("b.mp4")).unwrap();
+        std::fs::write(folder.join("c.mp4"), b"longer").unwrap();
+        std::fs::write(folder.join("e.mp4"), b"x").unwrap();
+        let clips = read_folder(&folder.to_string_lossy(), &CancellationToken::none()).unwrap();
+        folder_changed(&mut state, clips);
+        assert_eq!(names(&state), ["a.mp4", "c.mp4", "d.mp4", "e.mp4"]);
+        assert!(matches!(state.library.thumbnail(&path("a.mp4")), Some(Thumbnail::Ready(_))));
+        assert_eq!((state.library.thumbnails.len(), state.library.thumbnail_order.len()), (1, 1));
+        assert_eq!(state.library.thumbnail_job, Some(path("a.mp4")), "the read of an unchanged file goes on");
+        assert_eq!(state.library.thumbnail_operation.as_ref().unwrap().0, operation);
+
+        // Other content under the same name is a change too, and it ends the read of that file.
+        std::fs::write(folder.join("a.mp4"), b"longer").unwrap();
+        let clips = read_folder(&folder.to_string_lossy(), &CancellationToken::none()).unwrap();
+        folder_changed(&mut state, clips);
+        assert!(state.library.thumbnails.is_empty() && state.library.thumbnail_order.is_empty());
+        assert_eq!(state.library.thumbnail_job, None);
+        assert_ne!(state.library.thumbnail_operation.as_ref().unwrap().0, operation);
+        // A picture of the ended read comes too late.
+        handle_event(&mut state, LibraryEvent::Thumbnail { operation, path: path("a.mp4"), picture: None });
+        assert!(state.library.thumbnails.is_empty());
+
+        // The same list again changes nothing.
+        let generation = state.library.generation;
+        let clips = read_folder(&folder.to_string_lossy(), &CancellationToken::none()).unwrap();
+        folder_changed(&mut state, clips);
+        assert_eq!(state.library.generation, generation);
+        stop_library_work(&mut state);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

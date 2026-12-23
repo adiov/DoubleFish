@@ -93,6 +93,10 @@ impl From<&R5CMp4RgbConverter> for PreviewConverter {
     }
 }
 
+/// The C# stops at 2048 pixels and decodes wider pictures in software, several times slower. The kernel
+/// writes any size, so here the limit is the widest picture the app shows (two eyes of 4096 pixels).
+const WIDEST_PREVIEW: i32 = 8192;
+
 /// Reads GPU-projected RGB24 frames on the same source frame grid as software playback.
 pub(crate) struct NvdecMp4Preview {
     /// The caller's token.
@@ -129,7 +133,7 @@ impl NvdecMp4Preview {
         let Some(count) = count else {
             return Ok(None);
         };
-        if width > 2048
+        if width > WIDEST_PREVIEW
             || !converter.can_convert_packed_rgb24
             || !source.has_standard_r5c_mp4_dimensions()
             || source.video_codec != "hevc"
